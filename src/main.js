@@ -122,13 +122,28 @@ function renderCloudBanner() {
   }
 }
 
-function kpiHero({ eyebrow, amount, context, cells, gridClass }) {
-  return `<div class="card kpi-hero">
+function hitChev() {
+  return '<span class="hit-chev" aria-hidden="true">›</span>';
+}
+
+function kpiHero({ eyebrow, amount, context, cells, gridClass, hit }) {
+  const head = `
     <span class="eyebrow">${esc(eyebrow)}</span>
     <strong class="amt">${amount}</strong>
     ${context ? `<p>${context}</p>` : ''}
-    ${cells && cells.length ? `<div class="kpi-hero__grid ${gridClass || ''}">${cells.map((c) => `<div class="kpi-hero__cell"><span>${esc(c.label)}</span><b class="amt">${c.value}</b></div>`).join('')}</div>` : ''}
-  </div>`;
+  `;
+  const headHtml = hit
+    ? `<button class="kpi-hero__hit" type="button" data-ov-go="${esc(hit.go)}" aria-label="${esc(hit.label || eyebrow)}">${head}${hitChev()}</button>`
+    : head;
+  const cellHtml = cells && cells.length
+    ? `<div class="kpi-hero__grid ${gridClass || ''}">${cells.map((c) => {
+      const inner = `<span>${esc(c.label)}</span><b class="amt">${c.value}</b>`;
+      return c.go
+        ? `<button class="kpi-hero__cell" type="button" data-ov-go="${esc(c.go)}">${inner}</button>`
+        : `<div class="kpi-hero__cell">${inner}</div>`;
+    }).join('')}</div>`
+    : '';
+  return `<div class="card kpi-hero${hit ? ' kpi-hero--nav' : ''}">${headHtml}${cellHtml}</div>`;
 }
 
 function renderTabs() {
@@ -184,46 +199,47 @@ function viewOverview() {
       amount: esc(euro(t.net)),
       context: esc(monthLabel(state.month)) + ' · inkomsten min uitgaven',
       gridClass: 'kpi-hero__grid--4',
+      hit: { go: 'tx', label: 'Netto cashflow, bekijk transacties van deze maand' },
       cells: [
-        { label: 'Inkomsten', value: esc(euro(t.income)) },
-        { label: 'Uitgaven', value: esc(euro(t.expense)) },
-        { label: 'Spaarquote', value: save + '%' },
-        { label: 'Budget', value: budgetTotal ? budgetPct + '%' : (budget.unlimitedCount ? 'Volgen' : '—') }
+        { label: 'Inkomsten', value: esc(euro(t.income)), go: 'tx-in' },
+        { label: 'Uitgaven', value: esc(euro(t.expense)), go: 'tx-out' },
+        { label: 'Spaarquote', value: save + '%', go: 'doelen' },
+        { label: 'Budget', value: budgetTotal ? budgetPct + '%' : (budget.unlimitedCount ? 'Volgen' : '—'), go: 'budget' }
       ]
     })}
     <button class="btn btn-primary btn-block" type="button" data-act="new-tx">${ICONS.plus} Nieuwe transactie</button>
     <p class="sec">Budget</p>
-    <div class="card kpi-wide ${budget.over ? 'stat alert' : ''}">
-      <span class="eyebrow">${budget.limitTotal ? 'Gelimiteerde budgetten' : 'Budgettracking'}</span>
+    <button class="card kpi-wide hit-card ${budget.over ? 'stat alert' : ''}" type="button" data-ov-go="budget">
+      <span class="hit-card__top"><span class="eyebrow">${budget.limitTotal ? 'Gelimiteerde budgetten' : 'Budgettracking'}</span>${hitChev()}</span>
       <strong>${budget.limitTotal ? esc(euro(budget.spentLimited)) + ' <span style="font-size:18px;opacity:.7">/ ' + esc(euro(budget.limitTotal, 0)) + '</span>' : esc(euro(t.expense))}</strong>
       <p>${budget.over ? 'Over budget · ' : ''}${budget.limitTotal ? esc(euro(Math.abs(budget.remaining))) + (budget.remaining >= 0 ? ' resterend' : ' te veel') + ' · ' + budget.usedPct + '% van de limiet' : 'Geen maandlimiet ingesteld'}${budget.unlimitedCount ? ' · ' + budget.unlimitedCount + ' zonder limiet · ' + esc(euro(budget.spentUnlimited)) + ' gevolgd' : ''}${budget.overCount ? ' · ' + budget.overCount + ' overschreden' : ''}</p>
       ${budget.limitTotal ? `<div class="bar ${budget.over ? 'over' : ''}"><i style="width:${clamp(budget.usedPct, 0, 100)}%"></i></div>` : ''}
-    </div>
+    </button>
     <p class="sec">Maandprognose</p>
-    <div class="card kpi-wide">
-      <span class="eyebrow">Verwacht netto</span>
+    <button class="card kpi-wide hit-card" type="button" data-ov-go="vast">
+      <span class="hit-card__top"><span class="eyebrow">Verwacht netto</span>${hitChev()}</span>
       <strong>${esc(euro(forecast.expectedNet))}</strong>
       <p>Nu ${esc(euro(t.net))} · nog ${esc(euro(forecast.upIn))} in · ${esc(euro(forecast.upOut))} vaste lasten · ${esc(euro(forecast.remainingBudget))} budget over${forecast.unlimitedSpent ? ' · ' + esc(euro(forecast.unlimitedSpent)) + ' zonder limiet' : ''}</p>
-    </div>
-    ${forecast.upcoming.length ? `<div class="list">${forecast.upcoming.slice(0, 5).map((r) => `<div class="li"><span class="li-ic">${r.type === 'inkomst' ? '+' : '−'}</span><span class="li-tx"><b>${esc(r.name)}</b><small>${esc(formatDate(r.occurrenceDate))}</small></span><span class="li-meta">${esc(euroSigned(r.amount, r.type))}</span></div>`).join('')}</div>` : ''}
+    </button>
+    ${forecast.upcoming.length ? `<div class="list">${forecast.upcoming.slice(0, 5).map((r) => `<button class="li" type="button" data-ov-go="vast"><span class="li-ic">${r.type === 'inkomst' ? '+' : '−'}</span><span class="li-tx"><b>${esc(r.name)}</b><small>${esc(formatDate(r.occurrenceDate))}</small></span><span class="li-meta">${esc(euroSigned(r.amount, r.type))}</span>${hitChev()}</button>`).join('')}</div>` : ''}
     <p class="sec">Cashflow</p>
     <div class="card cash">
-      <div class="cash-row"><span>Inkomsten</span><div class="cash-track"><i style="width:${(t.income / maxFlow) * 100}%"></i></div><b>${esc(euro(t.income))}</b></div>
-      <div class="cash-row"><span>Uitgaven</span><div class="cash-track out"><i style="width:${(t.expense / maxFlow) * 100}%"></i></div><b>${esc(euro(t.expense))}</b></div>
+      <button class="cash-row" type="button" data-ov-go="tx-in"><span>Inkomsten</span><div class="cash-track"><i style="width:${(t.income / maxFlow) * 100}%"></i></div><b>${esc(euro(t.income))}</b>${hitChev()}</button>
+      <button class="cash-row" type="button" data-ov-go="tx-out"><span>Uitgaven</span><div class="cash-track out"><i style="width:${(t.expense / maxFlow) * 100}%"></i></div><b>${esc(euro(t.expense))}</b>${hitChev()}</button>
     </div>
     <p class="sec">Uitgaven per categorie</p>
     <div class="card break">
       ${breakdown.length ? breakdown.map((c) => {
         const p = pct(c.spent, t.expense);
         const catAttr = c.id ? ` data-budget-tx="${esc(c.id)}"` : ' data-goto-all-tx="1"';
-        return `<button class="break-row" type="button"${catAttr}><div class="break-top"><b>${esc(c.name)}</b><span>${esc(euro(c.spent))}</span></div><div class="bar"><i style="width:${p}%"></i></div></button>`;
+        return `<button class="break-row" type="button"${catAttr}><div class="break-top"><b>${esc(c.name)}</b><span>${esc(euro(c.spent))}${hitChev()}</span></div><div class="bar"><i style="width:${p}%"></i></div></button>`;
       }).join('') : '<div class="break-row mute">Nog geen uitgaven in deze maand.</div>'}
     </div>
     <p class="sec">Recente transacties</p>
     ${recent.length ? `<div class="list">${recent.map((tx) => txRow(tx, { showDate: true })).join('')}</div>` : empty('Nog geen transacties', 'Voeg je eerste inkomst of uitgave toe.', 'new-tx', 'Nieuwe transactie')}
     ${allTxCount ? `<button class="btn btn-outline btn-block" type="button" data-goto-all-tx="1">Bekijk alle transacties (${allTxCount})</button>` : ''}
     <p class="sec">Actieve doelen</p>
-    ${goals.length ? goals.map(goalCard).join('') : empty('Geen actieve doelen', 'Maak een spaardoel aan onder Doelen.', 'new-goal', 'Nieuw doel')}
+    ${goals.length ? goals.map((g) => goalCard(g, { overview: true })).join('') : empty('Geen actieve doelen', 'Maak een spaardoel aan onder Doelen.', 'new-goal', 'Nieuw doel')}
   `;
 }
 
@@ -548,15 +564,16 @@ function viewRecurring() {
   `;
 }
 
-function goalCard(g) {
+function goalCard(g, opts = {}) {
   const p = pct(g.current, g.target);
   const remain = goalRemaining(g);
-  return `<article class="card goal">
-    <div class="goal-top"><div><h3>${esc(g.title)}</h3><div class="meta">Totaaldoel ${esc(euro(g.target))}${g.deadline ? ' · streefdatum ' + esc(formatDate(g.deadline)) : ''}${g.completed ? ' · afgerond' : ''}</div></div>
+  const body = `<div class="goal-top"><div><h3>${esc(g.title)}</h3><div class="meta">Totaaldoel ${esc(euro(g.target))}${g.deadline ? ' · streefdatum ' + esc(formatDate(g.deadline)) : ''}${g.completed ? ' · afgerond' : ''}</div></div>
       <span class="goal-badges"><span class="badge">${esc(g.category || 'Overig')}</span><span class="badge ${g.completed ? 'solid' : ''}">${p}%</span></span></div>
     <div class="break-top"><span class="mute amt">${esc(euro(g.current))} gespaard</span><span class="amt">${esc(euro(remain))} resterend</span></div>
     <div class="bar"><i style="width:${clamp(p, 0, 100)}%"></i></div>
-    ${g.note ? `<p class="mute small" style="margin:8px 0 0">${esc(g.note)}</p>` : ''}
+    ${g.note ? `<p class="mute small" style="margin:8px 0 0">${esc(g.note)}</p>` : ''}`;
+  return `<article class="card goal">
+    ${opts.overview ? `<button class="goal-hit" type="button" data-ov-go="doelen">${body}${hitChev()}</button>` : body}
     <div class="goal-acts">
       ${g.completed ? '' : `<button class="btn btn-primary btn-sm" type="button" data-deposit="${esc(g.id)}">Storten</button>`}
       <button class="btn btn-outline btn-sm" type="button" data-edit-goal="${esc(g.id)}">Bewerken</button>
@@ -1116,6 +1133,29 @@ function parseRoute() {
   }
 }
 
+function goRoute(id) {
+  if (route === id) render();
+  else location.hash = '#/' + id;
+}
+
+function goFromOverview(dest) {
+  if (dest === 'tx' || dest === 'tx-in' || dest === 'tx-out') {
+    resetTxFilters();
+    txPeriod = 'maand';
+    txType = dest === 'tx-in' ? 'inkomsten' : dest === 'tx-out' ? 'uitgaven' : 'alles';
+    txCat = 'alles';
+    txCatFromBudget = false;
+    goRoute('transacties');
+    return;
+  }
+  if (dest === 'budget' || dest === 'vast') {
+    budgetTab = dest === 'vast' ? 'vast' : 'budget';
+    goRoute('budget');
+    return;
+  }
+  if (dest === 'doelen') goRoute('doelen');
+}
+
 document.getElementById('settingsBtn').addEventListener('click', openSettings);
 loginBtn.addEventListener('click', openLogin);
 syncBadge.addEventListener('click', () => { if (getSyncState().user) openSettings(); else openLogin(); });
@@ -1192,6 +1232,7 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
   if (t.dataset.budtab) { budgetTab = t.dataset.budtab; render(); return; }
+  if (t.dataset.ovGo) { goFromOverview(t.dataset.ovGo); return; }
   if (t.dataset.act === 'new-tx') { openTx(null); return; }
   if (t.dataset.act === 'new-goal') { openGoal(null); return; }
   if (t.dataset.act === 'new-note') { openNote(null); return; }
