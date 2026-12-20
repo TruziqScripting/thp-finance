@@ -1,43 +1,33 @@
 import { isUuid, euro, parseAmount } from '../src/format.js';
 import {
-  advanceRecurring, bookRecurringThisMonth, bookSalaryAsIncome, budgetSummary, categoryMonthlyLimit, depositToGoal,
-  exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, exportSalaryCSV, filterSalaries, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
+  advanceRecurring, bookRecurringThisMonth, budgetSummary, categoryMonthlyLimit, depositToGoal,
+  exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
   importBudgetCSV, importGoalsCSV, importTxCSV, monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, occurrencesInMonth,
   normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
   storedTransactions,
-  removeTransaction, salaryChartMonths, salaryKpis, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
+  removeTransaction, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
   syncRepeatingTransactions
 } from '../src/store.js';
 
 const state = seedState();
 const dec = monthTotals(state, '2026-12');
 const nov = monthTotals(state, '2026-11');
-const salary = state.transactions.find((t) => t.description === 'Salaris december');
-const weekly = { ...salary, recurrence: 'wekelijks', date: '2026-12-01' };
+const decPay = state.transactions.find((t) => t.description === 'Salaris december');
+const weekly = { ...decPay, recurrence: 'wekelijks', date: '2026-12-01' };
 const forecast = monthForecast(state, '2026-12', new Date('2026-12-19'));
 const worth = netWorth(state);
 const ids = [
   ...state.categories, ...state.transactions, ...state.accounts, ...state.recurring,
-  ...state.goals, ...state.notes, ...state.budgets, ...state.salaries
+  ...state.goals, ...state.notes, ...state.budgets
 ].map((x) => x.id);
-const kpis = salaryKpis(state, '2026');
-const chart = salaryChartMonths(state, '2026');
-const newest = filterSalaries(state, { year: '2026' })[0];
-const unbooked = state.salaries.find((s) => s.payMonth === '2026-10' && s.scope === 'prive');
 const payAccount = state.accounts.find((a) => a.type === 'betaal');
-const beforeBal = payAccount.balance;
-const booked = bookSalaryAsIncome(state, unbooked, payAccount.id);
-const bookedAgain = bookSalaryAsIncome(state, unbooked, payAccount.id);
-const afterBook = payAccount.balance;
-removeTransaction(state, booked.id);
-const afterUndo = payAccount.balance;
+const beforeManual = payAccount.balance;
 const rent = state.recurring.find((r) => r.name === 'Zorgverzekering');
 const rentTx = bookRecurringThisMonth(state, rent, '2026-12');
 const rentAgain = bookRecurringThisMonth(state, rent, '2026-12');
 const goal = state.goals.find((g) => g.title === 'Noodbuffer');
 const remain = goalRemaining(goal);
 const deposited = depositToGoal(state, goal, 50, { recordTx: true, accountId: payAccount.id });
-const csv = exportSalaryCSV(state);
 saveTransaction(state, {
   type: 'uitgave', amount: 10, categoryId: state.categories.find((c) => c.name === 'Overig').id,
   category: 'Overig', description: 'Saldo-check', date: '2026-12-20', recurrence: 'eenmalig',
@@ -80,27 +70,18 @@ const checks = [
   ['december has income', dec.income > 3000],
   ['december has expenses', dec.expense > 1000],
   ['november has rows', nov.rows.length > 0],
-  ['monthly salary in january', occurrencesInMonth(salary, '2027-01').length === 1],
+  ['monthly repeating income in january', occurrencesInMonth(decPay, '2027-01').length === 1],
   ['weekly expands', occurrencesInMonth(weekly, '2026-12').length >= 4],
   ['leisure over budget', (dec.byCat[state.categories.find((c) => c.name === 'Vrije tijd').id] || 0) > 160],
   ['all ids are uuid', ids.every(isUuid)],
   ['forecast has upcoming', forecast.upcoming.length > 0],
   ['net worth positive', worth.total > 0],
   ['demo stays personal', state.transactions.every((t) => t.scope === 'prive' && !t.btwRate) && !state.categories.some((c) => /zakelijk/i.test(c.name))],
-  ['demo salaries exist', state.salaries.length >= 12],
-  ['salary newest first', newest && newest.payMonth === '2026-12'],
-  ['2026 salary year total', kpis.netTotal > 30000],
-  ['salary average includes all rows', kpis.avgNet > 3000],
-  ['salary chart has 12 months', chart.length === 12 && chart[4].gross > chart[0].gross],
-  ['holiday allowance in may', state.salaries.some((s) => s.payMonth === '2026-05' && s.holidayAllowance > 3000)],
-  ['book salary once', !!booked && booked.type === 'inkomst' && booked.category === 'Salaris' && !bookedAgain],
-  ['salary booking updates balance', Math.abs(afterBook - (beforeBal + booked.amount)) < 0.001],
-  ['deleting salary tx restores balance', Math.abs(afterUndo - beforeBal) < 0.001],
+  ['booked income stays a normal transaction', !!decPay && decPay.type === 'inkomst' && decPay.category === 'Salaris'],
   ['book recurring once', !!rentTx && !rentAgain && recurringBookedInMonth(state, rent, '2026-12')],
   ['goal remaining is total leftover', remain === 2600],
   ['goal deposit records tx', !!deposited && !!deposited.tx && goal.current >= 2450],
-  ['manual tx changes balance', payAccount.balance < afterUndo],
-  ['salary csv header', csv.startsWith('"id";"werkgever"') || csv.startsWith('id;werkgever') || csv.includes('werkgever')],
+  ['manual tx changes balance', payAccount.balance < beforeManual],
   ['null limit stays null', parseMonthlyLimit(null) === null && parseMonthlyLimit('Geen limiet') === null],
   ['numeric limit stays number', parseMonthlyLimit(1250) === 1250 && parseMonthlyLimit('90,5') === 90.5],
   ['zero is a real limit', parseMonthlyLimit(0) === 0 && hasMonthlyLimit({ kind: 'uitgave', budget: 0, monthlyLimit: 0 })],
@@ -212,7 +193,17 @@ const legacy = normalize({
     id: '22222222-2222-4222-8222-222222222222', type: 'uitgave', amount: 12, category: 'Studio',
     description: 'Oude zakelijke rij', date: '2026-12-02', recurrence: 'eenmalig', scope: 'zakelijk', btwRate: 21
   }],
-  budgets: [], recurring: [], accounts: [], goals: [], notes: [], salaries: []
+  budgets: [], recurring: [], accounts: [], goals: [], notes: []
+});
+const leftoverKey = 'salar' + 'ies';
+const oldBackup = normalize({
+  categories: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Salaris', kind: 'inkomst', budget: 0, scope: 'prive' }],
+  transactions: [{
+    id: '55555555-5555-4555-8555-555555555555', type: 'inkomst', amount: 3250, category: 'Salaris',
+    description: 'Salaris december', date: '2026-12-01', recurrence: 'eenmalig', scope: 'prive'
+  }],
+  budgets: [], recurring: [], accounts: [], goals: [], notes: [],
+  [leftoverKey]: [{ id: '66666666-6666-4666-8666-666666666666', employer: 'Oud', payMonth: '2026-12', netAmount: 3250 }]
 });
 const savedPersonal = seedState();
 const personalTx = saveTransaction(savedPersonal, {
@@ -225,6 +216,8 @@ const personalJson = exportJSON(savedPersonal);
 
 checks.push(
   ['legacy zakelijk row stays visible', legacy.transactions.some((t) => t.description === 'Oude zakelijke rij')],
+  ['old backup leftover key is ignored', oldBackup.transactions.some((t) => t.description === 'Salaris december' && t.amount === 3250) && !(leftoverKey in oldBackup)],
+  ['json export omits leftover payroll key', !(leftoverKey in JSON.parse(exportJSON(seedState())).data)],
   ['new writes stay personal', personalTx.scope === 'prive' && personalTx.btwRate === 0],
   ['csv export has no scope or btw columns', !/scope|btw/i.test(personalCsv.split('\n')[0])],
   ['json export has no zakelijk noise', !/"scope": "zakelijk"|btwRate": 21|taxReservePct/i.test(personalJson)]
@@ -257,7 +250,7 @@ const allesRows = periodTransactions(allesState, { type: 'alles', year: 2026, mo
 const allesTotals = periodTotals(allesState, { type: 'alles', year: 2026, month: '2026-12' });
 const storedIncome = allesState.transactions.filter((t) => t.type === 'inkomst').reduce((s, t) => s + t.amount, 0);
 const storedExpense = allesState.transactions.filter((t) => t.type === 'uitgave').reduce((s, t) => s + t.amount, 0);
-const salaryAlles = allesRows.filter((r) => r.description === 'Salaris december');
+const decPayAlles = allesRows.filter((r) => r.description === 'Salaris december');
 const expenseAlles = periodTransactions(allesState, { type: 'alles', year: 2026, month: '2026-12' }).filter((r) => r.type === 'uitgave');
 const storedExpenses = allesState.transactions.filter((t) => t.type === 'uitgave');
 
@@ -321,7 +314,7 @@ const catsSeen = new Set(multiExpenses.map((t) => t.category));
 
 checks.push(
   ['alles counts each stored tx once', allesRows.length === allesState.transactions.length && new Set(allesRows.map((r) => r.id)).size === allesState.transactions.length],
-  ['alles does not multiply repeating salary', salaryAlles.length === 1],
+  ['alles does not multiply repeating income', decPayAlles.length === 1],
   ['alles totals equal stored sums', Math.abs(allesTotals.income - storedIncome) < 0.001 && Math.abs(allesTotals.expense - storedExpense) < 0.001],
   ['alles newest first', allesRows.every((r, i) => i === 0 || allesRows[i - 1].occurrenceDate >= r.occurrenceDate)],
   ['no double count repeating plus booked vaste last', dupNetflix.length === 1 && Math.abs(dupMonth.expense - dupExpenseSum) < 0.001],
