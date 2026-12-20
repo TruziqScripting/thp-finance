@@ -4,7 +4,7 @@ import {
   exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
   importBudgetCSV, importGoalsCSV, importTxCSV, monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, occurrencesInMonth,
   normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
-  storedTransactions,
+  storedTransactions, storedOutsidePeriod, categoryReservedMonthly, similarRecurring,
   removeTransaction, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
   syncRepeatingTransactions
 } from '../src/store.js';
@@ -326,6 +326,34 @@ checks.push(
   ['year skips synthetic months after current month', futureSynth.length === 0],
   ['all stored expenses visible under alles', expenseAlles.length === storedExpenses.length && storedExpenses.every((tx) => expenseAlles.some((r) => r.id === tx.id))],
   ['stored helper keeps every expense across months and cats', multiExpenses.every((tx) => allVisible.some((r) => r.id === tx.id)) && monthsSeen.size >= 2 && catsSeen.size >= 3]
+);
+
+const outsideSeed = seedState();
+const outsideDec = storedOutsidePeriod(outsideSeed, { type: 'maand', month: '2026-12' });
+const reservedWonen = categoryReservedMonthly(outsideSeed, outsideSeed.categories.find((c) => c.name === 'Wonen' && c.kind === 'uitgave').id);
+const reservedAbbo = categoryReservedMonthly(outsideSeed, outsideSeed.categories.find((c) => c.name === 'Abonnementen' && c.kind === 'uitgave').id);
+const similarSeed = seedState();
+const spotifyRec = similarSeed.recurring.find((r) => r.name === 'Spotify');
+similarSeed.recurring.push({
+  id: '77777777-7777-4777-8777-777777777777',
+  name: 'Spotify Family',
+  amount: 12.99,
+  type: 'uitgave',
+  categoryId: spotifyRec.categoryId,
+  category: 'Abonnementen',
+  frequency: 'maandelijks',
+  nextDate: '2027-01-04',
+  scope: 'prive',
+  active: true
+});
+const similarHits = similarRecurring(similarSeed, spotifyRec);
+
+checks.push(
+  ['outside december lists stored rows from other months', outsideDec.count > 0 && outsideDec.rows.every((tx) => String(tx.date).slice(0, 7) !== '2026-12')],
+  ['outside december totals match hidden stored amounts', Math.abs((outsideDec.income + outsideDec.expense) - outsideDec.rows.reduce((s, tx) => s + tx.amount, 0)) < 0.001],
+  ['wonen reserved monthly equals rent', reservedWonen === 1150],
+  ['abonnementen reserved monthly sums seed posts', Math.abs(reservedAbbo - (12.99 + 2.99 + 17.99)) < 0.001],
+  ['similar recurring finds comparable spotify post', similarHits.some((r) => r.name === 'Spotify Family')]
 );
 
 let failed = 0;

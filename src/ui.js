@@ -72,7 +72,7 @@ export function openSheet(html) {
   wrap.innerHTML = '<div class="sheet" role="dialog" aria-modal="true">' + html + '</div>';
   wrap.addEventListener('click', (e) => { if (e.target === wrap) closeSheet(); });
   document.body.appendChild(wrap);
-  requestAnimationFrame(() => wrap.classList.add('open'));
+  requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('open')));
   const first = wrap.querySelector('input,select,textarea,button');
   if (first) setTimeout(() => first.focus(), 40);
   return wrap;
@@ -82,5 +82,5 @@ export function closeSheet() {
   const wrap = document.getElementById('sheetWrap');
   if (!wrap) return;
   wrap.classList.remove('open');
-  setTimeout(() => wrap.remove(), 180);
+  setTimeout(() => wrap.remove(), 280);
 }
