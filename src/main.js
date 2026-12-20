@@ -2,7 +2,7 @@ import './styles.css';
 import './tiles.css';
 import { clamp, esc, euro, euroSigned, formatDate, formatStamp, isoDate, monthLabel, parseAmount, pct, quarterLabel, quarterOf, setDisplayCurrency, shiftMonth, shiftQuarter, uid } from './format.js';
 import {
-  ACCOUNT_TYPES, RECUR, accountById, bookRecurringThisMonth,
+  ACCOUNT_TYPES, RECUR, accountById, bookRecurringThisMonth, unbookRecurringThisMonth,
   budgetSummary, categoryById, categoryMonthlyLimit, categoryReservedMonthly, defaultAccountId, depositToGoal, download, emptyState,
   exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
   importBudgetCSV, importGoalsCSV, importTxCSV, loadState, localHasFinanceData, looksLikeBudgetCSV, looksLikeGoalsCSV, looksLikeTxCSV,
@@ -529,14 +529,16 @@ function viewRecurring() {
           <span class="badge soft">${esc(r.category || catName(r.categoryId))}</span>
           <span class="badge">${esc(recurLabel(r.frequency))}</span>
           ${r.active === false ? '<span class="badge soft">Gepauzeerd</span>' : ''}
-          ${booked ? '<span class="badge">Deze maand geboekt</span>' : ''}
+          ${booked ? '<span class="badge solid">Geboekt</span>' : ''}
         </div></div>
         <span class="li-meta rec-month">${esc(euroSigned(r.amount, r.type))}</span></div>
       <p class="mute small" style="margin:8px 0 0">Volgende: ${esc(formatDate(r.nextDate))} · ${esc(euro(monthly))} / maand · ${budgetNote}</p>
       ${similar.length ? `<p class="rec-similar">Vergelijkbaar met ${esc(similar.map((s) => s.name).join(', '))} · tik om te bewerken</p>` : ''}
       </button>
       <div class="goal-acts">
-        <button class="btn btn-primary btn-sm" type="button" data-log-rec="${esc(r.id)}" ${r.active === false || booked ? 'disabled' : ''}>${booked ? 'Geboekt' : 'Boek deze maand'}</button>
+        ${booked
+          ? `<button class="btn btn-outline btn-sm" type="button" data-unbook-rec="${esc(r.id)}">Ongedaan maken</button>`
+          : `<button class="btn btn-primary btn-sm" type="button" data-log-rec="${esc(r.id)}" ${r.active === false ? 'disabled' : ''}>Boek deze maand</button>`}
         <button class="btn btn-outline btn-sm" type="button" data-pause-rec="${esc(r.id)}">${r.active === false ? 'Hervat' : 'Pauzeer'}</button>
         <button class="btn btn-outline btn-sm" type="button" data-edit-rec="${esc(r.id)}">Bewerken</button>
         <button class="btn btn-ghost btn-sm" type="button" data-del-rec="${esc(r.id)}">Verwijder</button>
@@ -1233,6 +1235,14 @@ document.body.addEventListener('click', async (e) => {
     const tx = bookRecurringThisMonth(state, r, state.month);
     if (!tx) { toast('Boeken mislukt'); return; }
     persist(); render(); toast('Geboekt voor deze maand');
+    return;
+  }
+  if (t.dataset.unbookRec) {
+    const r = state.recurring.find((x) => x.id === t.dataset.unbookRec);
+    if (!r) { toast('Vaste last niet gevonden'); return; }
+    const tx = unbookRecurringThisMonth(state, r, state.month);
+    if (!tx) { toast('Geen boeking om ongedaan te maken'); return; }
+    persist(); render(); toast('Boeking ongedaan gemaakt');
     return;
   }
   if (t.dataset.pauseRec) {

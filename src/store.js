@@ -679,12 +679,31 @@ export function recurringBookedInMonth(state, rec, month = state.month) {
   });
 }
 
+export function bookedRecurringTransaction(state, rec, month = state.month) {
+  if (!rec) return null;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  const inPeriod = (tx) => {
+    const d = String(tx.date || '');
+    return d >= start && d <= end;
+  };
+  const rows = (state.transactions || []).filter(inPeriod);
+  return rows.find((tx) => tx.recurringId === rec.id && !isRepeating(tx.recurrence))
+    || rows.find((tx) => tx.recurringId === rec.id)
+    || rows.find((tx) => (
+      tx.description === rec.name
+      && Math.abs((Number(tx.amount) || 0) - (Number(rec.amount) || 0)) < 0.001
+      && normalizeTxType(tx.type) === normalizeTxType(rec.type)
+    ))
+    || null;
+}
+
 export function bookRecurringThisMonth(state, rec, month = state.month) {
   if (!rec || rec.active === false || recurringBookedInMonth(state, rec, month)) return null;
   const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
   const today = isoDate(new Date());
   let date = rec.nextDate;
   if (!date || date < start || date > end) date = today >= start && today <= end ? today : start;
+  const previousNextDate = rec.nextDate || '';
   const tx = saveTransaction(state, {
     type: rec.type || 'uitgave',
     amount: rec.amount,
@@ -699,9 +718,28 @@ export function bookRecurringThisMonth(state, rec, month = state.month) {
     accountId: rec.accountId || defaultAccountId(state, rec.scope),
     recurringId: rec.id
   });
+  rec.nextDateBeforeBook = previousNextDate;
   let guard = 0;
   while (rec.nextDate && rec.nextDate <= end && guard++ < 24) advanceRecurring(rec);
   return tx;
+}
+
+export function unbookRecurringThisMonth(state, rec, month = state.month) {
+  if (!rec) return null;
+  const tx = bookedRecurringTransaction(state, rec, month);
+  if (!tx) return null;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  const bookedDate = tx.date;
+  const previousNextDate = rec.nextDateBeforeBook;
+  const removed = removeTransaction(state, tx.id);
+  if (!removed) return null;
+  if (previousNextDate) {
+    rec.nextDate = previousNextDate;
+  } else if (!isRepeating(removed.recurrence) && bookedDate >= start && bookedDate <= end && rec.nextDate && rec.nextDate > end) {
+    rec.nextDate = bookedDate;
+  }
+  delete rec.nextDateBeforeBook;
+  return removed;
 }
 
 export function goalRemaining(goal) {
