@@ -1511,12 +1511,6 @@ export function upcomingAnnualRenewals(state, today = new Date(), monthsAhead = 
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
 }
 
-function storedMonthTotals(state, month) {
-  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
-  const { start, end } = periodBounds(month, startDay);
-  return totalsFromRows(storedInBounds(scopedState(state).transactions, start, end).map((tx) => decorateOccurrence(tx, tx.date)));
-}
-
 function resolveYearTrendOptions(options) {
   if (options instanceof Date) return { today: options, includeForecast: false };
   if (options && typeof options === 'object') {
@@ -1532,15 +1526,48 @@ function recurringStoredInMonth(state, rec, month) {
   return !!bookedRecurringTransaction(state, rec, month);
 }
 
-function projectedRecurringRows(state, month, today, remainingOnly) {
+function recurringCandidate(rec) {
+  return {
+    id: 'recurring:' + (rec && rec.id || ''),
+    recurringId: rec && rec.id || null,
+    description: rec && rec.name || '',
+    type: rec && rec.type,
+    amount: rec && rec.amount,
+    recurrence: rec && rec.frequency,
+    scope: rec && rec.scope
+  };
+}
+
+function recurringCoveredByRows(rows, rec) {
+  if (!rec) return false;
+  const candidate = recurringCandidate(rec);
+  return (rows || []).some((tx) => {
+    if (!tx) return false;
+    if (tx.recurringId && rec.id && tx.recurringId === rec.id) return true;
+    if (sameBooking(tx, candidate)) return true;
+    if (repeatingMatch(rec, tx)) return true;
+    return namesAlign(rec.name, tx.description)
+      && normalizeTxType(rec.type) === normalizeTxType(tx.type)
+      && sameAmount(rec.amount, tx.amount)
+      && !!(tx.recurringId || isRepeating(tx.recurrence));
+  });
+}
+
+function projectedRecurringRows(state, month, today, remainingOnly, monthRows) {
+  const coveredRows = monthRows || monthTotals(state, month).rows;
   if (remainingOnly) {
-    return upcomingRecurring(state, month, today).filter((rec) => rec.active !== false && !recurringBookedInMonth(state, rec, month));
+    return upcomingRecurring(state, month, today).filter((rec) => (
+      rec.active !== false
+      && !recurringBookedInMonth(state, rec, month)
+      && !recurringCoveredByRows(coveredRows, rec)
+    ));
   }
   const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
   const { start, end } = periodBounds(month, startDay);
   const rows = [];
   for (const rec of scopedState(state).recurring) {
     if (!rec || rec.active === false) continue;
+    if (recurringCoveredByRows(coveredRows, rec)) continue;
     if (recurringStoredInMonth(state, rec, month)) continue;
     for (const date of recurringDatesInRange(rec, start, end)) {
       rows.push({ ...rec, occurrenceDate: date });
@@ -1571,14 +1598,14 @@ export function yearTrend(state, year, options = {}) {
     const key = y + '-' + String(m).padStart(2, '0');
     const future = key > current;
     const past = key < current;
-    const totals = future ? storedMonthTotals(state, key) : monthTotals(state, key);
+    const totals = monthTotals(state, key);
     const actualIncome = totals.income;
     const actualExpense = totals.expense;
     let projectedIncome = 0;
     let projectedExpense = 0;
     let projectedCount = 0;
     if (includeForecast && !past) {
-      const projected = sumProjectedRecurring(projectedRecurringRows(state, key, today, key === current));
+      const projected = sumProjectedRecurring(projectedRecurringRows(state, key, today, key === current, totals.rows));
       projectedIncome = projected.income;
       projectedExpense = projected.expense;
       projectedCount = (projectedIncome || projectedExpense) ? 1 : 0;

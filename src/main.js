@@ -44,6 +44,7 @@ let route = 'overzicht';
 let overviewTab = 'overzicht';
 let budgetTab = 'budget';
 let trendYear = Number(String(state.month || '').slice(0, 4)) || new Date().getFullYear();
+let trendYearManual = false;
 let trendsMode = 'actual';
 let calDay = '';
 let txQuery = '';
@@ -88,8 +89,19 @@ function txFiltersActive() {
 function isIncomeTx(tx) {
   return normalizeTxType(tx && tx.type) === 'inkomst';
 }
+function yearFromMonth(month = state.month) {
+  return Number(String(month || '').slice(0, 4)) || new Date().getFullYear();
+}
+
+function syncTrendYearFromMonth() {
+  if (trendYearManual) return;
+  trendYear = yearFromMonth();
+}
+
 function setMonth(key) {
   state.month = key;
+  trendYearManual = false;
+  syncTrendYearFromMonth();
   persist();
   render();
 }
@@ -330,7 +342,8 @@ function trendChart(trend) {
 }
 
 function viewTrends() {
-  const year = trendYear || Number(String(state.month).slice(0, 4));
+  syncTrendYearFromMonth();
+  const year = trendYear || yearFromMonth();
   const forecast = trendsMode === 'forecast';
   const trend = yearTrend(state, year, { includeForecast: forecast });
   const currentYear = new Date().getFullYear();
@@ -340,7 +353,7 @@ function viewTrends() {
     ? (futureYear
       ? year + ' · prognose o.b.v. vaste inkomsten en uitgaven'
       : year + ' · echte transacties + aankomende vaste posten')
-    : year + ' · echte transacties, zonder toekomstprojectie';
+    : year + ' · gelijk aan je maandoverzicht';
   const avgHint = forecast
     ? 'Gemiddelde per maand met echte of verwachte bedragen.'
     : 'Gemiddelde per maand met echte transacties.';
@@ -1498,7 +1511,8 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.closeSheet != null) { closeSheet(); return; }
   if (t.dataset.month) { calDay = ''; setMonth(shiftMonth(state.month, Number(t.dataset.month))); return; }
   if (t.dataset.trendYear) {
-    trendYear = (trendYear || Number(String(state.month).slice(0, 4))) + Number(t.dataset.trendYear);
+    trendYearManual = true;
+    trendYear = (trendYear || yearFromMonth()) + Number(t.dataset.trendYear);
     render();
     return;
   }
@@ -1508,7 +1522,9 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
   if (t.dataset.trendMonth) {
+    trendYearManual = false;
     state.month = t.dataset.trendMonth;
+    syncTrendYearFromMonth();
     overviewTab = 'overzicht';
     persist();
     goRoute('overzicht');
