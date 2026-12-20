@@ -6,8 +6,9 @@ import {
   budgetSummary, categoryById, categoryMonthlyLimit, defaultAccountId, depositToGoal, download, emptyState,
   exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, exportSalaryCSV, filterSalaries, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
   importBudgetCSV, importGoalsCSV, importTxCSV, loadState, localHasFinanceData, looksLikeBudgetCSV, looksLikeGoalsCSV, looksLikeTxCSV,
-  monthForecast, monthTotals, netWorth, normalize, periodTotals,
+  monthForecast, monthTotals, netWorth, normalize, normalizeTxType,
   periodTransactions, recurLabel, recurringBookedInMonth, recurringBudgetImpact, recurringTotals, removeSalary, removeTransaction,
+  storedTransactions, totalsFromRows,
   salaryAlreadyBooked, salaryChartMonths, salaryEmployers, salaryKpis, salaryYears, saveRecurring, saveState, saveTransaction,
   scopedState, seedState, setCategoryLimit, removeRecurring, syncBudgetRows, syncLinkedSalaryTx, syncRepeatingTransactions
 } from './store.js';
@@ -49,6 +50,7 @@ let txCat = 'alles';
 let txPeriod = 'maand';
 let txYear = quarterOf(state.month).year;
 let txQuarter = quarterOf(state.month).quarter;
+let txCatFromBudget = false;
 let noteQuery = '';
 let noteTag = 'alles';
 let goalCat = 'alles';
@@ -72,6 +74,18 @@ function cats(kind) { return viewState().categories.filter((c) => !kind || c.kin
 function catName(id, fallback) {
   const c = categoryById(state, id);
   return c ? c.name : (fallback || 'Onbekend');
+}
+function resetTxFilters() {
+  txQuery = '';
+  txType = 'alles';
+  txCat = 'alles';
+  txCatFromBudget = false;
+}
+function txFiltersActive() {
+  return txType !== 'alles' || txCat !== 'alles' || !!txQuery.trim();
+}
+function isIncomeTx(tx) {
+  return normalizeTxType(tx && tx.type) === 'inkomst';
 }
 function setMonth(key) {
   state.month = key;
@@ -134,7 +148,11 @@ function viewOverview() {
     .map((c) => ({ ...c, spent: t.byCat[c.id] || 0 }))
     .filter((c) => c.spent > 0)
     .sort((a, b) => b.spent - a.spent);
+  if (budget.unknownSpent > 0) {
+    breakdown.push({ id: '', name: 'Overig / onbekende categorie', spent: budget.unknownSpent });
+  }
   const recent = t.rows.slice(0, 5);
+  const allTxCount = storedTransactions(state).length;
   const goals = viewState().goals.filter((g) => !g.completed).slice(0, 3);
   const forecast = monthForecast(state);
 
@@ -149,8 +167,8 @@ function viewOverview() {
       <p>${esc(monthLabel(state.month))} · inkomsten min uitgaven</p>
     </div>
     <div class="thp-grid" style="margin-bottom:10px">
-      <div class="thp-tile"><span class="thp-tile__icon">${ICONS.list}</span><span class="thp-tile__label">Inkomsten</span><span class="thp-tile__sub">${esc(euro(t.income, 0))}</span></div>
-      <div class="thp-tile"><span class="thp-tile__icon">${ICONS.budget}</span><span class="thp-tile__label">Uitgaven</span><span class="thp-tile__sub">${esc(euro(t.expense, 0))}</span></div>
+      <div class="thp-tile"><span class="thp-tile__icon">${ICONS.list}</span><span class="thp-tile__label">Inkomsten</span><span class="thp-tile__sub">${esc(euro(t.income))}</span></div>
+      <div class="thp-tile"><span class="thp-tile__icon">${ICONS.budget}</span><span class="thp-tile__label">Uitgaven</span><span class="thp-tile__sub">${esc(euro(t.expense))}</span></div>
       <div class="thp-tile"><span class="thp-tile__icon">${ICONS.goal}</span><span class="thp-tile__label">Spaarquote</span><span class="thp-tile__sub">${save}%</span></div>
       <div class="thp-tile ${budget.over ? 'stat alert' : ''}"><span class="thp-tile__icon">${ICONS.home}</span><span class="thp-tile__label">Budget</span><span class="thp-tile__sub">${budgetTotal ? budgetPct + '%' : (budget.unlimitedCount ? 'Volgen' : '—')}</span></div>
     </div>
@@ -176,18 +194,20 @@ function viewOverview() {
     ${forecast.upcoming.length ? `<div class="list">${forecast.upcoming.slice(0, 5).map((r) => `<div class="li"><span class="li-ic">${r.type === 'inkomst' ? '+' : '−'}</span><span class="li-tx"><b>${esc(r.name)}</b><small>${esc(formatDate(r.occurrenceDate))}</small></span><span class="li-meta">${esc(euroSigned(r.amount, r.type))}</span></div>`).join('')}</div>` : ''}
     <p class="sec">Cashflow</p>
     <div class="card cash">
-      <div class="cash-row"><span>Inkomsten</span><div class="cash-track"><i style="width:${(t.income / maxFlow) * 100}%"></i></div><b>${esc(euro(t.income, 0))}</b></div>
-      <div class="cash-row"><span>Uitgaven</span><div class="cash-track out"><i style="width:${(t.expense / maxFlow) * 100}%"></i></div><b>${esc(euro(t.expense, 0))}</b></div>
+      <div class="cash-row"><span>Inkomsten</span><div class="cash-track"><i style="width:${(t.income / maxFlow) * 100}%"></i></div><b>${esc(euro(t.income))}</b></div>
+      <div class="cash-row"><span>Uitgaven</span><div class="cash-track out"><i style="width:${(t.expense / maxFlow) * 100}%"></i></div><b>${esc(euro(t.expense))}</b></div>
     </div>
     <p class="sec">Uitgaven per categorie</p>
     <div class="card break">
       ${breakdown.length ? breakdown.map((c) => {
         const p = pct(c.spent, t.expense);
-        return `<button class="break-row" type="button" data-budget-tx="${esc(c.id)}"><div class="break-top"><b>${esc(c.name)}</b><span>${esc(euro(c.spent))}</span></div><div class="bar"><i style="width:${p}%"></i></div></button>`;
+        const catAttr = c.id ? ` data-budget-tx="${esc(c.id)}"` : ' data-goto-all-tx="1"';
+        return `<button class="break-row" type="button"${catAttr}><div class="break-top"><b>${esc(c.name)}</b><span>${esc(euro(c.spent))}</span></div><div class="bar"><i style="width:${p}%"></i></div></button>`;
       }).join('') : '<div class="break-row mute">Nog geen uitgaven in deze maand.</div>'}
     </div>
     <p class="sec">Recente transacties</p>
     ${recent.length ? `<div class="list">${recent.map(txRow).join('')}</div>` : empty('Nog geen transacties', 'Voeg je eerste inkomst of uitgave toe.', 'new-tx', 'Nieuwe transactie')}
+    ${allTxCount ? `<button class="btn btn-outline btn-block" type="button" data-goto-all-tx="1">Bekijk alle transacties (${allTxCount})</button>` : ''}
     <p class="sec">Actieve doelen</p>
     ${goals.length ? goals.map(goalCard).join('') : empty('Geen actieve doelen', 'Maak een spaardoel aan onder Doelen.', 'new-goal', 'Nieuw doel')}
   `;
@@ -341,7 +361,7 @@ function viewSalary() {
 
 function txRow(tx) {
   return `<button class="li" type="button" data-edit-tx="${esc(tx.id)}">
-    <span class="li-ic">${tx.type === 'inkomst' ? '+' : '−'}</span>
+    <span class="li-ic">${isIncomeTx(tx) ? '+' : '−'}</span>
     <span class="li-tx"><b>${esc(tx.description)}</b><small>${esc(catName(tx.categoryId, tx.category))} · ${esc(formatDate(tx.occurrenceDate || tx.date))}${tx.recurrence && tx.recurrence !== 'eenmalig' ? ' · ' + esc(recurLabel(tx.recurrence)) : ''}</small></span>
     <span class="li-meta tx-amt">${esc(euroSigned(tx.amount, tx.type))}</span>
   </button>`;
@@ -382,18 +402,25 @@ function txPeriodBar() {
 
 function viewTx() {
   const period = currentTxPeriod();
-  const totals = periodTotals(state, period);
-  let rows = periodTransactions(state, period);
-  if (txType !== 'alles') rows = rows.filter((r) => r.type === (txType === 'inkomsten' ? 'inkomst' : 'uitgave'));
+  const periodRows = periodTransactions(state, period);
+  const totals = totalsFromRows(periodRows);
+  let rows = periodRows;
+  if (txType !== 'alles') rows = rows.filter((r) => normalizeTxType(r.type) === (txType === 'inkomsten' ? 'inkomst' : 'uitgave'));
   if (txCat !== 'alles') rows = rows.filter((r) => r.categoryId === txCat);
   if (txQuery.trim()) {
     const q = txQuery.trim().toLowerCase();
     rows = rows.filter((r) => (r.description + ' ' + (r.note || '') + ' ' + catName(r.categoryId, r.category)).toLowerCase().includes(q));
   }
+  const shown = totalsFromRows(rows);
+  const filtered = txFiltersActive();
+  const allStored = storedTransactions(state);
+  const shownStoredIds = new Set(periodRows.filter((r) => String(r.occurrenceDate) === String(r.date)).map((r) => r.id));
+  const hiddenStored = txPeriod === 'alles' ? 0 : allStored.filter((tx) => !shownStoredIds.has(tx.id)).length;
   const periodName = txPeriod === 'kwartaal' ? quarterLabel(period.year, period.quarter)
     : txPeriod === 'jaar' ? String(period.year)
     : txPeriod === 'alles' ? 'Alles'
     : monthLabel(state.month);
+  const catLabel = txCat === 'alles' ? '' : catName(txCat, 'Onbekend');
   return `
     <p class="eyebrow">Inkomsten & uitgaven</p>
     <div class="hub-head"><div><h1 class="h1">Transacties</h1></div>
@@ -403,14 +430,20 @@ function viewTx() {
     </div>
     ${txPeriodBar()}
     <div class="card kpi-wide">
-      <span class="eyebrow">${esc(periodName)}</span>
-      <strong>${esc(euro(totals.net))}</strong>
-      <p>Inkomsten ${esc(euro(totals.income))} · uitgaven ${esc(euro(totals.expense))} · ${totals.rows.length} transacties</p>
+      <span class="eyebrow">${esc(filtered ? 'Getoonde transacties' : periodName)}</span>
+      <strong>${esc(euro(shown.net))}</strong>
+      <p>Inkomsten ${esc(euro(shown.income))} · uitgaven ${esc(euro(shown.expense))} · ${shown.rows.length} transacties</p>
+      ${filtered ? `<p class="mute small">Periode ${esc(periodName)}: inkomsten ${esc(euro(totals.income))} · uitgaven ${esc(euro(totals.expense))} · ${totals.rows.length} transacties</p>` : ''}
     </div>
+    ${hiddenStored ? `<button class="btn btn-outline btn-block" type="button" data-txperiod="alles">Toon alle ${allStored.length} transacties</button>` : ''}
     <input class="search" id="txSearch" type="search" placeholder="Zoek op omschrijving of categorie" value="${esc(txQuery)}">
     <div class="seg" style="margin-bottom:10px">
       ${[['alles', 'Alles'], ['inkomsten', 'Inkomsten'], ['uitgaven', 'Uitgaven']].map(([id, l]) => `<button type="button" class="${txType === id ? 'on' : ''}" data-txtype="${id}">${l}</button>`).join('')}
     </div>
+    ${(txCat !== 'alles' || filtered) ? `<div class="chips filter-pills">
+      ${txCat !== 'alles' ? `<button class="chip on" type="button" data-txcat="alles">Categorie: ${esc(catLabel)} ×</button>` : ''}
+      ${filtered ? `<button class="chip" type="button" data-reset-txfilters="1">Reset filters</button>` : ''}
+    </div>` : ''}
     <div class="chips scroll">
       <button class="chip ${txCat === 'alles' ? 'on' : ''}" type="button" data-txcat="alles">Alle categorieën</button>
       ${cats().map((c) => `<button class="chip ${txCat === c.id ? 'on' : ''}" type="button" data-txcat="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
@@ -440,6 +473,12 @@ function viewBudget() {
       <p>${budget.over ? 'Over budget · ' : ''}${budget.limitTotal ? esc(euro(Math.abs(budget.remaining))) + ' ' + (budget.remaining >= 0 ? 'resterend' : 'te veel') + ' · ' + budget.usedPct + '% gebruikt' : 'Uitgaven worden gevolgd zonder maandelijks plafond'}${budget.unlimitedCount ? ' · ' + budget.unlimitedCount + ' zonder limiet · ' + esc(euro(budget.spentUnlimited)) + ' uitgegeven' : ''}${budget.overCount ? ' · ' + budget.overCount + ' overschreden' : ''}</p>
       ${budget.limitTotal ? `<div class="bar ${budget.over ? 'over' : ''}"><i style="width:${clamp(budget.usedPct, 0, 100)}%"></i></div>` : ''}
     </div>
+    ${budget.unknownSpent > 0 ? `<div class="card budget-card budget-card--track">
+        <div class="budget-top"><div><b>Overig / onbekende categorie</b><div class="mute small">${esc(euro(budget.unknownSpent))} uitgegeven · categorie ontbreekt of is verwijderd</div></div>
+          <span class="badge">Geen limiet</span></div>
+        <div class="bar bar-track"><i style="width:${clamp(pct(budget.unknownSpent, t.expense), 0, 100)}%"></i></div>
+        <div class="budget-meta"><span>${pct(budget.unknownSpent, t.expense)}% van uitgaven</span><span>Telt mee in het maandtotaal</span></div>
+      </div>` : ''}
     ${expenseCats.length ? expenseCats.map((c) => {
       const s = t.byCat[c.id] || 0;
       const recImpact = viewState().recurring.filter((r) => r.active !== false && r.categoryId === c.id && r.type !== 'inkomst').reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
@@ -1253,6 +1292,15 @@ syncBadge.addEventListener('click', () => { if (getSyncState().user) openSetting
 document.body.addEventListener('click', async (e) => {
   const t = e.target.closest('button,a');
   if (!t) return;
+  if (t.dataset.tab === 'transacties') {
+    txCat = 'alles';
+    txCatFromBudget = false;
+    if (route === 'transacties' && (location.hash || '#/transacties') === '#/transacties') {
+      render();
+    }
+  } else if (t.dataset.tab) {
+    txCatFromBudget = false;
+  }
   if (t.dataset.closeSheet != null) { closeSheet(); return; }
   if (t.dataset.month) { setMonth(shiftMonth(state.month, Number(t.dataset.month))); return; }
   if (t.dataset.txperiod) {
@@ -1260,6 +1308,18 @@ document.body.addEventListener('click', async (e) => {
     const q = quarterOf(state.month);
     txYear = q.year;
     txQuarter = q.quarter;
+    render();
+    return;
+  }
+  if (t.dataset.gotoAllTx) {
+    resetTxFilters();
+    txPeriod = 'alles';
+    if (route === 'transacties') render();
+    else location.hash = '#/transacties';
+    return;
+  }
+  if (t.dataset.resetTxfilters) {
+    resetTxFilters();
     render();
     return;
   }
@@ -1291,6 +1351,8 @@ document.body.addEventListener('click', async (e) => {
     txCat = t.dataset.budgetTx;
     txType = 'uitgaven';
     txPeriod = 'maand';
+    txQuery = '';
+    txCatFromBudget = true;
     if (route === 'transacties') render();
     else location.hash = '#/transacties';
     return;
@@ -1314,7 +1376,7 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
   if (t.dataset.txtype) { txType = t.dataset.txtype; render(); return; }
-  if (t.dataset.txcat) { txCat = t.dataset.txcat; render(); return; }
+  if (t.dataset.txcat) { txCat = t.dataset.txcat; if (txCat === 'alles') txCatFromBudget = false; render(); return; }
   if (t.dataset.goalcat) { goalCat = t.dataset.goalcat; render(); return; }
   if (t.dataset.ntag) { noteTag = t.dataset.ntag; render(); return; }
   if (t.dataset.balAcc) {
@@ -1506,7 +1568,14 @@ document.body.addEventListener('input', (e) => {
   if (e.target.id === 'noteSearch') { noteQuery = e.target.value; const keep = e.target.selectionStart; render(); const el = document.getElementById('noteSearch'); if (el) { el.focus(); el.setSelectionRange(keep, keep); } }
 });
 
-window.addEventListener('hashchange', () => { parseRoute(); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  const prev = route;
+  parseRoute();
+  if (route === 'transacties' && prev !== 'transacties' && !txCatFromBudget) txCat = 'alles';
+  txCatFromBudget = false;
+  render();
+  window.scrollTo(0, 0);
+});
 window.addEventListener('scroll', () => { document.documentElement.classList.toggle('is-scrolled', window.scrollY > 4); }, { passive: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 

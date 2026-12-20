@@ -3,7 +3,8 @@ import {
   advanceRecurring, bookRecurringThisMonth, bookSalaryAsIncome, budgetSummary, categoryMonthlyLimit, depositToGoal,
   exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, exportSalaryCSV, filterSalaries, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
   importBudgetCSV, importGoalsCSV, importTxCSV, monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, occurrencesInMonth,
-  parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
+  normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
+  storedTransactions,
   removeTransaction, salaryChartMonths, salaryKpis, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
   syncRepeatingTransactions
 } from '../src/store.js';
@@ -144,7 +145,8 @@ checks.push(
   ['quarterly next date plus 3 months', quarterlyRec.nextDate === '2027-01-15'],
   ['q4 includes quarterly booking', q4Rows.some((r) => r.description === 'Aansprakelijkheidsverzekering' && r.occurrenceDate === '2026-10-15')],
   ['q4 totals include quarter spend', q4.expense > monthTotals(seedState(), '2026-12').expense],
-  ['year and all include q4 rows', yearRows.length >= q4Rows.length && allRows.length >= yearRows.length],
+  ['year includes q4 rows', yearRows.length >= q4Rows.length],
+  ['alles lists each stored transaction once', allRows.length === seedState().transactions.length],
   ['quarter totals computed', Number.isFinite(q4.net) && q4.rows.length > 0],
   ['quarterly budget impact uses /3', qImpact.monthly === 15 && qLiability.frequency === 'quarterly'],
   ['json keeps quarterly recurrence', jsonQ.transactions.some((t) => t.recurrence === 'quarterly') && jsonQ.recurring.some((r) => r.frequency === 'quarterly')],
@@ -248,6 +250,89 @@ checks.push(
   ['goal csv import restores category', importedGoals >= 3 && importedTravel && importedTravel.category === 'Aankoop'],
   ['deposit uses goal category', !!depositResult && depositResult.tx && depositResult.tx.category === 'Noodfonds'],
   ['json keeps goal category', jsonGoals.goals.some((g) => g.title === 'THP camera-kit' && g.category === 'Aankoop')]
+);
+
+const allesState = seedState();
+const allesRows = periodTransactions(allesState, { type: 'alles', year: 2026, month: '2026-12' });
+const allesTotals = periodTotals(allesState, { type: 'alles', year: 2026, month: '2026-12' });
+const storedIncome = allesState.transactions.filter((t) => t.type === 'inkomst').reduce((s, t) => s + t.amount, 0);
+const storedExpense = allesState.transactions.filter((t) => t.type === 'uitgave').reduce((s, t) => s + t.amount, 0);
+const salaryAlles = allesRows.filter((r) => r.description === 'Salaris december');
+const expenseAlles = periodTransactions(allesState, { type: 'alles', year: 2026, month: '2026-12' }).filter((r) => r.type === 'uitgave');
+const storedExpenses = allesState.transactions.filter((t) => t.type === 'uitgave');
+
+const dupState = seedState();
+const netflixCatDup = dupState.categories.find((c) => c.name === 'Abonnementen' && c.kind === 'uitgave');
+const repeatingNetflix = saveTransaction(dupState, {
+  type: 'uitgave', amount: 15.99, categoryId: netflixCatDup.id, category: 'Abonnementen',
+  description: 'Netflix', date: '2026-12-11', recurrence: 'maandelijks', note: '',
+  scope: 'prive', btwRate: 0, accountId: null
+});
+saveTransaction(dupState, {
+  type: 'uitgave', amount: 15.99, categoryId: netflixCatDup.id, category: 'Abonnementen',
+  description: 'Netflix', date: '2026-12-20', recurrence: 'eenmalig', note: 'Geboekte vaste last',
+  scope: 'prive', btwRate: 0, accountId: null, recurringId: repeatingNetflix.recurringId
+});
+const dupMonth = monthTotals(dupState, '2026-12');
+const dupNetflix = dupMonth.rows.filter((r) => r.description === 'Netflix');
+const dupExpenseSum = dupMonth.rows.filter((r) => r.type === 'uitgave').reduce((s, r) => s + r.amount, 0);
+
+const unknownState = seedState();
+unknownState.transactions.push({
+  id: '33333333-3333-4333-8333-333333333333',
+  type: 'expense',
+  amount: -42.5,
+  categoryId: 'verwijderd-cat',
+  category: 'Verdwenen',
+  description: 'Onbekende uitgave',
+  date: '2026-12-19',
+  recurrence: 'eenmalig',
+  note: '',
+  scope: 'prive'
+});
+unknownState.transactions.push({
+  id: '44444444-4444-4444-8444-444444444444',
+  type: 'income',
+  amount: '100',
+  categoryId: unknownState.categories.find((c) => c.name === 'Salaris').id,
+  category: 'Salaris',
+  description: 'Losse income-rij',
+  date: '2026-12-21',
+  recurrence: 'eenmalig',
+  note: '',
+  scope: 'prive'
+});
+const unknownMonth = monthTotals(unknownState, '2026-12');
+const unknownExpenseSum = unknownMonth.rows.filter((r) => r.type === 'uitgave').reduce((s, r) => s + r.amount, 0);
+const unknownBudget = budgetSummary(unknownState, '2026-12');
+const unknownCatSpent = unknownBudget.cats.reduce((s, c) => s + (unknownMonth.byCat[c.id] || 0), 0) + (unknownBudget.unknownSpent || 0);
+const txMonthExpense = periodTotals(unknownState, { type: 'maand', month: '2026-12' }).expense;
+const overviewExpense = monthTotals(unknownState, unknownState.month).expense;
+
+const futureYear = periodTransactions(seedState(), { type: 'jaar', year: 2027, month: '2026-12' });
+const currentMonth = new Date().toISOString().slice(0, 7);
+const futureSynth = futureYear.filter((r) => String(r.occurrenceDate) !== String(r.date) && String(r.occurrenceDate).slice(0, 7) > currentMonth);
+
+const multiMonth = seedState();
+const allVisible = storedTransactions(multiMonth);
+const multiExpenses = multiMonth.transactions.filter((t) => t.type === 'uitgave');
+const monthsSeen = new Set(multiMonth.transactions.map((t) => t.date.slice(0, 7)));
+const catsSeen = new Set(multiExpenses.map((t) => t.category));
+
+checks.push(
+  ['alles counts each stored tx once', allesRows.length === allesState.transactions.length && new Set(allesRows.map((r) => r.id)).size === allesState.transactions.length],
+  ['alles does not multiply repeating salary', salaryAlles.length === 1],
+  ['alles totals equal stored sums', Math.abs(allesTotals.income - storedIncome) < 0.001 && Math.abs(allesTotals.expense - storedExpense) < 0.001],
+  ['alles newest first', allesRows.every((r, i) => i === 0 || allesRows[i - 1].occurrenceDate >= r.occurrenceDate)],
+  ['no double count repeating plus booked vaste last', dupNetflix.length === 1 && Math.abs(dupMonth.expense - dupExpenseSum) < 0.001],
+  ['month expense equals listed expenses', Math.abs(unknownMonth.expense - unknownExpenseSum) < 0.001],
+  ['unknown category stays in month expense', unknownMonth.rows.some((r) => r.description === 'Onbekende uitgave') && unknownBudget.unknownSpent === 42.5],
+  ['budget category sum equals month expense', Math.abs(unknownCatSpent - unknownMonth.expense) < 0.001],
+  ['transacties and overzicht share month expense', Math.abs(txMonthExpense - overviewExpense) < 0.001 && Math.abs(overviewExpense - unknownMonth.expense) < 0.001],
+  ['income alias and negative amount normalize', unknownMonth.rows.some((r) => r.description === 'Losse income-rij' && r.type === 'inkomst' && r.amount === 100) && normalizeTxType('expense') === 'uitgave' && normalizeTxAmount(-12.5) === 12.5],
+  ['year skips synthetic months after current month', futureSynth.length === 0],
+  ['all stored expenses visible under alles', expenseAlles.length === storedExpenses.length && storedExpenses.every((tx) => expenseAlles.some((r) => r.id === tx.id))],
+  ['stored helper keeps every expense across months and cats', multiExpenses.every((tx) => allVisible.some((r) => r.id === tx.id)) && monthsSeen.size >= 2 && catsSeen.size >= 3]
 );
 
 let failed = 0;
