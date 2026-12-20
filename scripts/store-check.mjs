@@ -1,10 +1,10 @@
 import { isUuid, euro, parseAmount } from '../src/format.js';
 import {
-  advanceRecurring, bookRecurringThisMonth, budgetSummary, categoryMonthlyLimit, depositToGoal,
+  advanceRecurring, bookRecurringThisMonth, unbookRecurringThisMonth, budgetSummary, categoryMonthlyLimit, depositToGoal,
   exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
   importBudgetCSV, importGoalsCSV, importTxCSV, monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, occurrencesInMonth,
   normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
-  storedTransactions,
+  storedTransactions, storedOutsidePeriod, categoryReservedMonthly, similarRecurring,
   removeTransaction, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
   syncRepeatingTransactions
 } from '../src/store.js';
@@ -181,7 +181,34 @@ checks.push(
   ['new repeating tx appears in vaste lasten', afterCreate.length === 1 && createdCountAfterAdd === beforeCreate + 1 && createdLink === afterCreate[0].id],
   ['edit repeating tx updates linked vaste last', afterEdit.length === 1 && afterEdit[0].amount === 17.99],
   ['forecast does not double count linked repeating tx', janNetflix && upcomingNetflix.length === 0 && Number.isFinite(forecastLinked.expectedNet)],
-  ['booking vaste last does not create another', !!zorgBook && zorgBook.recurringId === zorgBookItem.id && bookedState.recurring.length === zorgCount],
+  ['booking vaste last does not create another', !!zorgBook && zorgBook.recurringId === zorgBookItem.id && bookedState.recurring.length === zorgCount]
+);
+
+const unbookState = seedState();
+const unbookZorg = unbookState.recurring.find((r) => r.name === 'Zorgverzekering');
+const unbookAcc = unbookState.accounts.find((a) => a.type === 'betaal');
+const unbookBalBefore = unbookAcc.balance;
+const unbookNextBefore = unbookZorg.nextDate;
+const unbookTxCountBefore = unbookState.transactions.length;
+const unbookBooked = bookRecurringThisMonth(unbookState, unbookZorg, '2026-12');
+const unbookBalAfterBook = unbookAcc.balance;
+const unbookNextAfterBook = unbookZorg.nextDate;
+const unbookRemoved = unbookRecurringThisMonth(unbookState, unbookZorg, '2026-12');
+const unbookBalAfterUndo = unbookAcc.balance;
+const unbookNextAfterUndo = unbookZorg.nextDate;
+const unbookTxCountAfterUndo = unbookState.transactions.length;
+const unbookStillBooked = recurringBookedInMonth(unbookState, unbookZorg, '2026-12');
+const unbookAgain = unbookRecurringThisMonth(unbookState, unbookZorg, '2026-12');
+const unbookRebook = bookRecurringThisMonth(unbookState, unbookZorg, '2026-12');
+
+checks.push(
+  ['book recurring changes account balance', !!unbookBooked && unbookBalAfterBook === Math.round((unbookBalBefore - 148.5) * 100) / 100],
+  ['book recurring advances next date', unbookNextAfterBook === '2027-01-28'],
+  ['unbook removes booked transaction', !!unbookRemoved && unbookRemoved.id === unbookBooked.id && unbookTxCountAfterUndo === unbookTxCountBefore && !unbookState.transactions.some((t) => t.id === unbookBooked.id)],
+  ['unbook restores account balance', unbookBalAfterUndo === unbookBalBefore],
+  ['unbook restores next date', unbookNextAfterUndo === unbookNextBefore],
+  ['unbook clears booked status', !unbookStillBooked && !unbookAgain],
+  ['rebook after unbook works', !!unbookRebook && recurringBookedInMonth(unbookState, unbookZorg, '2026-12')],
   ['switching repeating tx to eenmalig removes auto vaste last', afterOnce.length === 0 && netflix.recurrence === 'eenmalig'],
   ['deleting repeating tx removes auto vaste last', !!disneyRec && disneyGone],
   ['goal card uses total remaining', goalRemaining({ target: 5000, current: 2400 }) === 2600]
@@ -326,6 +353,34 @@ checks.push(
   ['year skips synthetic months after current month', futureSynth.length === 0],
   ['all stored expenses visible under alles', expenseAlles.length === storedExpenses.length && storedExpenses.every((tx) => expenseAlles.some((r) => r.id === tx.id))],
   ['stored helper keeps every expense across months and cats', multiExpenses.every((tx) => allVisible.some((r) => r.id === tx.id)) && monthsSeen.size >= 2 && catsSeen.size >= 3]
+);
+
+const outsideSeed = seedState();
+const outsideDec = storedOutsidePeriod(outsideSeed, { type: 'maand', month: '2026-12' });
+const reservedWonen = categoryReservedMonthly(outsideSeed, outsideSeed.categories.find((c) => c.name === 'Wonen' && c.kind === 'uitgave').id);
+const reservedAbbo = categoryReservedMonthly(outsideSeed, outsideSeed.categories.find((c) => c.name === 'Abonnementen' && c.kind === 'uitgave').id);
+const similarSeed = seedState();
+const spotifyRec = similarSeed.recurring.find((r) => r.name === 'Spotify');
+similarSeed.recurring.push({
+  id: '77777777-7777-4777-8777-777777777777',
+  name: 'Spotify Family',
+  amount: 12.99,
+  type: 'uitgave',
+  categoryId: spotifyRec.categoryId,
+  category: 'Abonnementen',
+  frequency: 'maandelijks',
+  nextDate: '2027-01-04',
+  scope: 'prive',
+  active: true
+});
+const similarHits = similarRecurring(similarSeed, spotifyRec);
+
+checks.push(
+  ['outside december lists stored rows from other months', outsideDec.count > 0 && outsideDec.rows.every((tx) => String(tx.date).slice(0, 7) !== '2026-12')],
+  ['outside december totals match hidden stored amounts', Math.abs((outsideDec.income + outsideDec.expense) - outsideDec.rows.reduce((s, tx) => s + tx.amount, 0)) < 0.001],
+  ['wonen reserved monthly equals rent', reservedWonen === 1150],
+  ['abonnementen reserved monthly sums seed posts', Math.abs(reservedAbbo - (12.99 + 2.99 + 17.99)) < 0.001],
+  ['similar recurring finds comparable spotify post', similarHits.some((r) => r.name === 'Spotify Family')]
 );
 
 let failed = 0;

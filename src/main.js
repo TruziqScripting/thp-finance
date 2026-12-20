@@ -2,13 +2,13 @@ import './styles.css';
 import './tiles.css';
 import { clamp, esc, euro, euroSigned, formatDate, formatStamp, isoDate, monthLabel, parseAmount, pct, quarterLabel, quarterOf, setDisplayCurrency, shiftMonth, shiftQuarter, uid } from './format.js';
 import {
-  ACCOUNT_TYPES, RECUR, accountById, bookRecurringThisMonth,
-  budgetSummary, categoryById, categoryMonthlyLimit, defaultAccountId, depositToGoal, download, emptyState,
+  ACCOUNT_TYPES, RECUR, accountById, bookRecurringThisMonth, unbookRecurringThisMonth,
+  budgetSummary, categoryById, categoryMonthlyLimit, categoryReservedMonthly, defaultAccountId, depositToGoal, download, emptyState,
   exportBudgetCSV, exportCSV, exportGoalsCSV, exportJSON, goalCategoryOptions, goalRemaining, hasMonthlyLimit,
   importBudgetCSV, importGoalsCSV, importTxCSV, loadState, localHasFinanceData, looksLikeBudgetCSV, looksLikeGoalsCSV, looksLikeTxCSV,
-  monthForecast, monthTotals, netWorth, normalize, normalizeTxType,
+  monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, normalizeTxType,
   periodTransactions, recurLabel, recurringBookedInMonth, recurringBudgetImpact, recurringTotals, removeTransaction,
-  storedTransactions, totalsFromRows,
+  similarRecurring, storedOutsidePeriod, storedTransactions, totalsFromRows,
   saveRecurring, saveState, saveTransaction,
   scopedState, seedState, setCategoryLimit, removeRecurring, syncBudgetRows, syncRepeatingTransactions
 } from './store.js';
@@ -58,6 +58,7 @@ const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
 const syncBadge = document.getElementById('syncBadge');
 const loginBtn = document.getElementById('loginBtn');
+const cloudBanner = document.getElementById('cloudBanner');
 
 function persist() {
   syncRepeatingTransactions(state);
@@ -105,6 +106,29 @@ function renderChrome() {
   syncBadge.classList.toggle('busy', sync.status === 'bezig');
   loginBtn.hidden = !!sync.user;
   loginBtn.textContent = 'Inloggen';
+  renderCloudBanner();
+}
+
+function renderCloudBanner() {
+  if (!cloudBanner) return;
+  const sync = getSyncState();
+  if (sync.user && sync.pendingUpload) {
+    cloudBanner.hidden = false;
+    cloudBanner.innerHTML = `<div><b>Lokale data staat nog niet in de cloud</b><span>Je THP-account is leeg. Upload je lokale administratie in één tik.</span></div>
+      <button class="btn btn-primary btn-sm" type="button" data-act="upload-local">Lokale data uploaden naar cloud</button>`;
+  } else {
+    cloudBanner.hidden = true;
+    cloudBanner.innerHTML = '';
+  }
+}
+
+function kpiHero({ eyebrow, amount, context, cells, gridClass }) {
+  return `<div class="card kpi-hero">
+    <span class="eyebrow">${esc(eyebrow)}</span>
+    <strong class="amt">${amount}</strong>
+    ${context ? `<p>${context}</p>` : ''}
+    ${cells && cells.length ? `<div class="kpi-hero__grid ${gridClass || ''}">${cells.map((c) => `<div class="kpi-hero__cell"><span>${esc(c.label)}</span><b class="amt">${c.value}</b></div>`).join('')}</div>` : ''}
+  </div>`;
 }
 
 function renderTabs() {
@@ -155,17 +179,18 @@ function viewOverview() {
     <div class="hub-head"><div><h1 class="h1">Overzicht</h1></div></div>
     ${overviewSeg('overzicht')}
     ${monthBar()}
-    <div class="card kpi-wide">
-      <span class="eyebrow">Netto saldo</span>
-      <strong>${esc(euro(t.net))}</strong>
-      <p>${esc(monthLabel(state.month))} · inkomsten min uitgaven</p>
-    </div>
-    <div class="thp-grid" style="margin-bottom:10px">
-      <div class="thp-tile"><span class="thp-tile__icon">${ICONS.list}</span><span class="thp-tile__label">Inkomsten</span><span class="thp-tile__sub">${esc(euro(t.income))}</span></div>
-      <div class="thp-tile"><span class="thp-tile__icon">${ICONS.budget}</span><span class="thp-tile__label">Uitgaven</span><span class="thp-tile__sub">${esc(euro(t.expense))}</span></div>
-      <div class="thp-tile"><span class="thp-tile__icon">${ICONS.goal}</span><span class="thp-tile__label">Spaarquote</span><span class="thp-tile__sub">${save}%</span></div>
-      <div class="thp-tile ${budget.over ? 'stat alert' : ''}"><span class="thp-tile__icon">${ICONS.home}</span><span class="thp-tile__label">Budget</span><span class="thp-tile__sub">${budgetTotal ? budgetPct + '%' : (budget.unlimitedCount ? 'Volgen' : '—')}</span></div>
-    </div>
+    ${kpiHero({
+      eyebrow: 'Netto cashflow',
+      amount: esc(euro(t.net)),
+      context: esc(monthLabel(state.month)) + ' · inkomsten min uitgaven',
+      gridClass: 'kpi-hero__grid--4',
+      cells: [
+        { label: 'Inkomsten', value: esc(euro(t.income)) },
+        { label: 'Uitgaven', value: esc(euro(t.expense)) },
+        { label: 'Spaarquote', value: save + '%' },
+        { label: 'Budget', value: budgetTotal ? budgetPct + '%' : (budget.unlimitedCount ? 'Volgen' : '—') }
+      ]
+    })}
     <button class="btn btn-primary btn-block" type="button" data-act="new-tx">${ICONS.plus} Nieuwe transactie</button>
     <p class="sec">Budget</p>
     <div class="card kpi-wide ${budget.over ? 'stat alert' : ''}">
@@ -195,7 +220,7 @@ function viewOverview() {
       }).join('') : '<div class="break-row mute">Nog geen uitgaven in deze maand.</div>'}
     </div>
     <p class="sec">Recente transacties</p>
-    ${recent.length ? `<div class="list">${recent.map(txRow).join('')}</div>` : empty('Nog geen transacties', 'Voeg je eerste inkomst of uitgave toe.', 'new-tx', 'Nieuwe transactie')}
+    ${recent.length ? `<div class="list">${recent.map((tx) => txRow(tx, { showDate: true })).join('')}</div>` : empty('Nog geen transacties', 'Voeg je eerste inkomst of uitgave toe.', 'new-tx', 'Nieuwe transactie')}
     ${allTxCount ? `<button class="btn btn-outline btn-block" type="button" data-goto-all-tx="1">Bekijk alle transacties (${allTxCount})</button>` : ''}
     <p class="sec">Actieve doelen</p>
     ${goals.length ? goals.map(goalCard).join('') : empty('Geen actieve doelen', 'Maak een spaardoel aan onder Doelen.', 'new-goal', 'Nieuw doel')}
@@ -209,21 +234,25 @@ function viewWealth() {
     <div class="hub-head"><div><h1 class="h1">Vermogen</h1></div>
       <button class="btn btn-primary btn-sm" type="button" data-act="new-acc">${ICONS.plus} Rekening</button></div>
     ${overviewSeg('vermogen')}
-    <div class="card kpi-wide">
-      <span class="eyebrow">Totale vermogen</span>
-      <strong>${esc(euro(w.total))}</strong>
-      <p>Bezittingen ${esc(euro(w.assets))} − schulden ${esc(euro(w.liabilities))}</p>
-    </div>
+    ${kpiHero({
+      eyebrow: 'Totale vermogen',
+      amount: esc(euro(w.total)),
+      context: 'Bezittingen min schulden',
+      cells: [
+        { label: 'Bezittingen', value: esc(euro(w.assets)) },
+        { label: 'Schulden', value: esc(euro(w.liabilities)) }
+      ]
+    })}
     ${w.accounts.length ? w.accounts.map((a) => {
       const type = ACCOUNT_TYPES.find((t) => t.id === a.type);
       return `<article class="card acc-card">
         <div class="acc-top"><div><b>${esc(a.name)}</b><div class="mute small">${esc(type ? type.label : a.type)}</div></div>
           <span class="badge">${a.liability || a.type === 'schuld' ? 'Schuld' : 'Tegoed'}</span></div>
-        <div class="acc-bal" style="margin-top:10px">${esc(euro(a.balance))}</div>
+        <div class="acc-bal amt" style="margin-top:10px">${esc(euro(a.balance))}</div>
         ${a.notes ? `<p class="mute small" style="margin:6px 0 0">${esc(a.notes)}</p>` : ''}
-        <div class="goal-acts">
-          <button class="btn btn-primary btn-sm" type="button" data-bal-acc="${esc(a.id)}">Saldo</button>
-          <button class="btn btn-outline btn-sm" type="button" data-edit-acc="${esc(a.id)}">Bewerk</button>
+        <div class="acc-acts">
+          <button class="btn btn-primary btn-sm" type="button" data-bal-acc="${esc(a.id)}">Saldo bijwerken</button>
+          <button class="btn btn-outline btn-sm" type="button" data-edit-acc="${esc(a.id)}">Bewerken</button>
           <button class="btn btn-ghost btn-sm" type="button" data-del-acc="${esc(a.id)}">Verwijder</button>
         </div>
       </article>`;
@@ -231,12 +260,71 @@ function viewWealth() {
   `;
 }
 
-function txRow(tx) {
+function txRow(tx, { showDate = false } = {}) {
+  const rec = tx.recurrence && tx.recurrence !== 'eenmalig' ? recurLabel(tx.recurrence) : '';
   return `<button class="li" type="button" data-edit-tx="${esc(tx.id)}">
     <span class="li-ic">${isIncomeTx(tx) ? '+' : '−'}</span>
-    <span class="li-tx"><b>${esc(tx.description)}</b><small>${esc(catName(tx.categoryId, tx.category))} · ${esc(formatDate(tx.occurrenceDate || tx.date))}${tx.recurrence && tx.recurrence !== 'eenmalig' ? ' · ' + esc(recurLabel(tx.recurrence)) : ''}</small></span>
+    <span class="li-tx"><b>${esc(tx.description)}</b>
+      <span class="tx-badges">
+        <span class="badge soft">${esc(catName(tx.categoryId, tx.category))}</span>
+        ${rec ? `<span class="badge">${esc(rec)}</span>` : ''}
+        ${showDate ? `<span class="badge soft">${esc(formatDate(tx.occurrenceDate || tx.date))}</span>` : ''}
+      </span>
+    </span>
     <span class="li-meta tx-amt">${esc(euroSigned(tx.amount, tx.type))}</span>
   </button>`;
+}
+
+function groupedTxList(rows, periodType) {
+  if (!rows.length) return '';
+  const byMonth = periodType !== 'maand';
+  const groups = [];
+  for (const tx of rows) {
+    const key = byMonth ? String(tx.occurrenceDate || tx.date || '').slice(0, 7) : String(tx.occurrenceDate || tx.date || '');
+    const last = groups[groups.length - 1];
+    if (!last || last.key !== key) groups.push({ key, rows: [tx] });
+    else last.rows.push(tx);
+  }
+  return groups.map((g) => {
+    const tot = totalsFromRows(g.rows);
+    const label = byMonth ? monthLabel(g.key) : formatDate(g.key);
+    return `<section class="tx-group">
+      <div class="tx-group__head"><b>${esc(label)}</b><span>${esc(euro(tot.net))}</span></div>
+      <div class="list">${g.rows.map((tx) => txRow(tx, { showDate: byMonth })).join('')}</div>
+    </section>`;
+  }).join('');
+}
+
+function outsidePeriodBar(period) {
+  const out = storedOutsidePeriod(state, period);
+  if (!out.count) return '';
+  const amount = Math.round((out.income + out.expense) * 100) / 100;
+  const noun = out.count === 1 ? 'transactie' : 'transacties';
+  const upcoming = out.upcoming[0];
+  const earlier = out.earlier[0];
+  const jump = upcoming || earlier;
+  let jumpBtn = '';
+  if (jump) {
+    const month = String(jump.date || '').slice(0, 7);
+    if (period.type === 'maand' && month) {
+      jumpBtn = `<button class="btn btn-outline btn-sm" type="button" data-goto-month="${esc(month)}">Bekijk ${esc(monthLabel(month))}</button>`;
+    } else if (period.type === 'kwartaal' && month) {
+      const q = quarterOf(month);
+      jumpBtn = `<button class="btn btn-outline btn-sm" type="button" data-goto-quarter="${q.quarter}" data-goto-year="${q.year}">Bekijk ${esc(quarterLabel(q.year, q.quarter))}</button>`;
+    } else if (period.type === 'jaar' && month) {
+      jumpBtn = `<button class="btn btn-outline btn-sm" type="button" data-goto-year="${esc(month.slice(0, 4))}">Bekijk ${esc(month.slice(0, 4))}</button>`;
+    }
+  }
+  const hint = upcoming
+    ? 'Inclusief aankomende posten buiten deze periode.'
+    : 'Deze opgeslagen posten vallen buiten de gekozen periode.';
+  return `<div class="info-bar">
+    <div><b>${out.count} ${noun} buiten deze periode · ${esc(euro(amount))}</b><span>${hint} Inkomsten ${esc(euro(out.income))} · uitgaven ${esc(euro(out.expense))}.</span></div>
+    <div class="info-bar__acts">
+      ${jumpBtn}
+      <button class="btn btn-primary btn-sm" type="button" data-txperiod="alles">Bekijk alles</button>
+    </div>
+  </div>`;
 }
 
 function currentTxPeriod() {
@@ -285,42 +373,47 @@ function viewTx() {
   }
   const shown = totalsFromRows(rows);
   const filtered = txFiltersActive();
-  const allStored = storedTransactions(state);
-  const shownStoredIds = new Set(periodRows.filter((r) => String(r.occurrenceDate) === String(r.date)).map((r) => r.id));
-  const hiddenStored = txPeriod === 'alles' ? 0 : allStored.filter((tx) => !shownStoredIds.has(tx.id)).length;
   const periodName = txPeriod === 'kwartaal' ? quarterLabel(period.year, period.quarter)
     : txPeriod === 'jaar' ? String(period.year)
     : txPeriod === 'alles' ? 'Alles'
     : monthLabel(state.month);
   const catLabel = txCat === 'alles' ? '' : catName(txCat, 'Onbekend');
+  const typeLabel = txType === 'inkomsten' ? 'Inkomsten' : txType === 'uitgaven' ? 'Uitgaven' : '';
   return `
     <p class="eyebrow">Inkomsten & uitgaven</p>
     <div class="hub-head"><div><h1 class="h1">Transacties</h1></div>
       <button class="btn btn-primary btn-sm" type="button" data-act="new-tx">${ICONS.plus} Nieuw</button></div>
-    <div class="seg" style="margin-bottom:12px">
-      ${[['maand', 'Maand'], ['kwartaal', 'Kwartaal'], ['jaar', 'Jaar'], ['alles', 'Alles']].map(([id, l]) => `<button type="button" class="${txPeriod === id ? 'on' : ''}" data-txperiod="${id}">${l}</button>`).join('')}
+    ${kpiHero({
+      eyebrow: filtered ? 'Getoonde transacties' : 'Netto cashflow',
+      amount: esc(euro(shown.net)),
+      context: esc(periodName) + ' · ' + shown.rows.length + ' transacties' + (filtered ? ' · periode ' + esc(euro(totals.net)) : ''),
+      cells: [
+        { label: 'Inkomsten', value: esc(euro(shown.income)) },
+        { label: 'Uitgaven', value: esc(euro(shown.expense)) }
+      ]
+    })}
+    ${outsidePeriodBar(period)}
+    <div class="filterbar">
+      <div class="seg">
+        ${[['maand', 'Maand'], ['kwartaal', 'Kwartaal'], ['jaar', 'Jaar'], ['alles', 'Alles']].map(([id, l]) => `<button type="button" class="${txPeriod === id ? 'on' : ''}" data-txperiod="${id}">${l}</button>`).join('')}
+      </div>
+      ${txPeriodBar()}
+      <div class="seg">
+        ${[['alles', 'Alles'], ['inkomsten', 'Inkomsten'], ['uitgaven', 'Uitgaven']].map(([id, l]) => `<button type="button" class="${txType === id ? 'on' : ''}" data-txtype="${id}">${l}</button>`).join('')}
+      </div>
+      <input class="search" id="txSearch" type="search" placeholder="Zoek op omschrijving of categorie" value="${esc(txQuery)}">
+      ${filtered ? `<div class="chips filter-pills">
+        ${txType !== 'alles' ? `<button class="chip on" type="button" data-txtype="alles">${esc(typeLabel)} ×</button>` : ''}
+        ${txCat !== 'alles' ? `<button class="chip on" type="button" data-txcat="alles">Categorie: ${esc(catLabel)} ×</button>` : ''}
+        ${txQuery.trim() ? `<button class="chip on" type="button" data-clear-txquery="1">Zoek: ${esc(txQuery.trim())} ×</button>` : ''}
+        <button class="chip" type="button" data-reset-txfilters="1">Reset filters</button>
+      </div>` : ''}
+      <div class="chips scroll">
+        <button class="chip ${txCat === 'alles' ? 'on' : ''}" type="button" data-txcat="alles">Alle categorieën</button>
+        ${cats().map((c) => `<button class="chip ${txCat === c.id ? 'on' : ''}" type="button" data-txcat="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
+      </div>
     </div>
-    ${txPeriodBar()}
-    <div class="card kpi-wide">
-      <span class="eyebrow">${esc(filtered ? 'Getoonde transacties' : periodName)}</span>
-      <strong>${esc(euro(shown.net))}</strong>
-      <p>Inkomsten ${esc(euro(shown.income))} · uitgaven ${esc(euro(shown.expense))} · ${shown.rows.length} transacties</p>
-      ${filtered ? `<p class="mute small">Periode ${esc(periodName)}: inkomsten ${esc(euro(totals.income))} · uitgaven ${esc(euro(totals.expense))} · ${totals.rows.length} transacties</p>` : ''}
-    </div>
-    ${hiddenStored ? `<button class="btn btn-outline btn-block" type="button" data-txperiod="alles">Toon alle ${allStored.length} transacties</button>` : ''}
-    <input class="search" id="txSearch" type="search" placeholder="Zoek op omschrijving of categorie" value="${esc(txQuery)}">
-    <div class="seg" style="margin-bottom:10px">
-      ${[['alles', 'Alles'], ['inkomsten', 'Inkomsten'], ['uitgaven', 'Uitgaven']].map(([id, l]) => `<button type="button" class="${txType === id ? 'on' : ''}" data-txtype="${id}">${l}</button>`).join('')}
-    </div>
-    ${(txCat !== 'alles' || filtered) ? `<div class="chips filter-pills">
-      ${txCat !== 'alles' ? `<button class="chip on" type="button" data-txcat="alles">Categorie: ${esc(catLabel)} ×</button>` : ''}
-      ${filtered ? `<button class="chip" type="button" data-reset-txfilters="1">Reset filters</button>` : ''}
-    </div>` : ''}
-    <div class="chips scroll">
-      <button class="chip ${txCat === 'alles' ? 'on' : ''}" type="button" data-txcat="alles">Alle categorieën</button>
-      ${cats().map((c) => `<button class="chip ${txCat === c.id ? 'on' : ''}" type="button" data-txcat="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
-    </div>
-    ${rows.length ? `<div class="list">${rows.map(txRow).join('')}</div>` : empty('Geen transacties', 'Pas de filters aan of voeg een transactie toe.', 'new-tx', 'Nieuwe transactie')}
+    ${rows.length ? groupedTxList(rows, txPeriod) : empty('Geen transacties', 'Pas de filters aan of voeg een transactie toe.', 'new-tx', 'Nieuwe transactie')}
   `;
 }
 
@@ -353,7 +446,7 @@ function viewBudget() {
       </div>` : ''}
     ${expenseCats.length ? expenseCats.map((c) => {
       const s = t.byCat[c.id] || 0;
-      const recImpact = viewState().recurring.filter((r) => r.active !== false && r.categoryId === c.id && r.type !== 'inkomst').reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+      const reserved = Math.round(categoryReservedMonthly(state, c.id) * 100) / 100;
       if (!hasMonthlyLimit(c)) {
         const share = pct(s, t.expense);
         const prevSpent = prev.byCat[c.id] || 0;
@@ -365,8 +458,9 @@ function viewBudget() {
           : euro(Math.abs(delta)) + ' minder dan vorige maand';
         return `<div class="card budget-card budget-card--track">
         <button class="budget-hit" type="button" data-budget-tx="${esc(c.id)}">
-        <div class="budget-top"><div><b>${esc(c.name)}</b><div class="mute small">${esc(euro(s))} uitgegeven${recImpact ? ' · vaste lasten ' + esc(euro(recImpact)) : ''}</div></div>
+        <div class="budget-top"><div><b>${esc(c.name)}</b><div class="mute small">${esc(euro(s))} uitgegeven</div></div>
           <span class="badge">Geen limiet</span></div>
+        ${reserved ? `<p class="budget-reserved">Vastgelegd ${esc(euro(reserved))} / maand · geen limiet</p>` : ''}
         <div class="bar bar-track"><i style="width:${clamp(share, 0, 100)}%"></i></div>
         <div class="budget-meta"><span>${share}% van uitgaven</span><span>${esc(trend)} · tik voor transacties</span></div>
         </button>
@@ -379,10 +473,12 @@ function viewBudget() {
       const lim = categoryMonthlyLimit(c) || 0;
       const p = pct(s, lim);
       const isOver = lim > 0 && s > lim;
+      const reservedPct = lim > 0 ? pct(reserved, lim) : 0;
       return `<div class="card budget-card">
         <button class="budget-hit" type="button" data-budget-tx="${esc(c.id)}">
-        <div class="budget-top"><div><b>${esc(c.name)}</b><div class="mute small">${esc(euro(s))} van ${esc(euro(lim))}${recImpact ? ' · vaste lasten ' + esc(euro(recImpact)) : ''}</div></div>
+        <div class="budget-top"><div><b>${esc(c.name)}</b><div class="mute small">${esc(euro(s))} van ${esc(euro(lim))}</div></div>
           ${isOver ? '<span class="over-flag">Over budget</span>' : `<span class="badge">${p}%</span>`}</div>
+        <p class="budget-reserved">${reserved ? 'Vastgelegd ' + esc(euro(reserved)) + ' van ' + esc(euro(lim)) + ' maandlimiet · ' + reservedPct + '%' : 'Geen vaste lasten vastgelegd van ' + esc(euro(lim))}</p>
         <div class="bar ${isOver ? 'over' : ''}"><i style="width:${clamp(p, 0, 100)}%"></i></div>
         <div class="budget-meta"><span>${isOver ? esc(euro(s - lim)) + ' over' : esc(euro(Math.max(0, lim - s))) + ' over'}</span><span>${p}% gebruikt · tik voor transacties</span></div>
         </button>
@@ -406,28 +502,45 @@ function viewRecurring() {
       <button type="button" data-budtab="budget">Budget</button>
       <button type="button" class="on" data-budtab="vast">Vaste lasten</button>
     </div>
-    <div class="card kpi-wide">
-      <span class="eyebrow">Per maand</span>
-      <strong>${esc(euro(tot.monthly))}</strong>
-      <p>${esc(euro(tot.yearly))} per jaar · inkomsten ${esc(euro(tot.monthlyIn))} / maand</p>
-    </div>
+    ${kpiHero({
+      eyebrow: 'Maandtotaal vaste lasten',
+      amount: esc(euro(tot.monthly)),
+      context: 'Kwartaal- en jaarposten omgerekend per maand · ' + esc(euro(tot.yearly)) + ' per jaar · inkomsten ' + esc(euro(tot.monthlyIn)) + ' / maand',
+      cells: [
+        { label: 'Per jaar', value: esc(euro(tot.yearly)) },
+        { label: 'Inkomsten / maand', value: esc(euro(tot.monthlyIn)) }
+      ]
+    })}
     ${items.length ? items.map((r) => {
       const booked = recurringBookedInMonth(state, r, state.month);
       const cat = categoryById(state, r.categoryId);
       const impact = recurringBudgetImpact(state, r);
+      const similar = similarRecurring(state, r);
+      const monthly = monthlyEquivalent(r);
       const budgetNote = r.type !== 'inkomst' && cat
         ? (impact.unlimited
           ? `Geen limiet · geplande uitgave ${esc(euro(impact.monthly))} / maand in ${esc(cat.name)}`
           : `Budget ${esc(cat.name)}: ${esc(euro(impact.monthly))} / maand van ${esc(euro(impact.limit))}`)
         : 'Telt mee in de maandprognose';
-      return `<article class="card rec-card ${r.active === false ? 'paused' : ''}">
-      <div class="rec-top"><div><b>${esc(r.name)}</b><div class="mute small">${esc(r.category || catName(r.categoryId))} · ${esc(recurLabel(r.frequency))}${r.active === false ? ' · gepauzeerd' : ''}${booked ? ' · deze maand geboekt' : ''}</div></div>
-        <span class="li-meta">${esc(euroSigned(r.amount, r.type))}</span></div>
-      <p class="mute small" style="margin:8px 0 0">Volgende: ${esc(formatDate(r.nextDate))} · ${budgetNote}</p>
+      return `<article class="card rec-card ${r.active === false ? 'paused' : ''} ${similar.length ? 'similar' : ''}">
+      <button class="budget-hit" type="button" data-edit-rec="${esc(r.id)}">
+      <div class="rec-top"><div><b>${esc(r.name)}</b>
+        <div class="tx-badges">
+          <span class="badge soft">${esc(r.category || catName(r.categoryId))}</span>
+          <span class="badge">${esc(recurLabel(r.frequency))}</span>
+          ${r.active === false ? '<span class="badge soft">Gepauzeerd</span>' : ''}
+          ${booked ? '<span class="badge solid">Geboekt</span>' : ''}
+        </div></div>
+        <span class="li-meta rec-month">${esc(euroSigned(r.amount, r.type))}</span></div>
+      <p class="mute small" style="margin:8px 0 0">Volgende: ${esc(formatDate(r.nextDate))} · ${esc(euro(monthly))} / maand · ${budgetNote}</p>
+      ${similar.length ? `<p class="rec-similar">Vergelijkbaar met ${esc(similar.map((s) => s.name).join(', '))} · tik om te bewerken</p>` : ''}
+      </button>
       <div class="goal-acts">
-        <button class="btn btn-primary btn-sm" type="button" data-log-rec="${esc(r.id)}" ${r.active === false || booked ? 'disabled' : ''}>${booked ? 'Geboekt' : 'Boek deze maand'}</button>
+        ${booked
+          ? `<button class="btn btn-outline btn-sm" type="button" data-unbook-rec="${esc(r.id)}">Ongedaan maken</button>`
+          : `<button class="btn btn-primary btn-sm" type="button" data-log-rec="${esc(r.id)}" ${r.active === false ? 'disabled' : ''}>Boek deze maand</button>`}
         <button class="btn btn-outline btn-sm" type="button" data-pause-rec="${esc(r.id)}">${r.active === false ? 'Hervat' : 'Pauzeer'}</button>
-        <button class="btn btn-outline btn-sm" type="button" data-edit-rec="${esc(r.id)}">Bewerk</button>
+        <button class="btn btn-outline btn-sm" type="button" data-edit-rec="${esc(r.id)}">Bewerken</button>
         <button class="btn btn-ghost btn-sm" type="button" data-del-rec="${esc(r.id)}">Verwijder</button>
       </div>
     </article>`;
@@ -439,14 +552,14 @@ function goalCard(g) {
   const p = pct(g.current, g.target);
   const remain = goalRemaining(g);
   return `<article class="card goal">
-    <div class="goal-top"><div><h3>${esc(g.title)}</h3><div class="meta">${g.deadline ? 'streefdatum ' + esc(formatDate(g.deadline)) : 'Totaaldoel'}${g.completed ? ' · afgerond' : ''}</div></div>
+    <div class="goal-top"><div><h3>${esc(g.title)}</h3><div class="meta">Totaaldoel ${esc(euro(g.target))}${g.deadline ? ' · streefdatum ' + esc(formatDate(g.deadline)) : ''}${g.completed ? ' · afgerond' : ''}</div></div>
       <span class="goal-badges"><span class="badge">${esc(g.category || 'Overig')}</span><span class="badge ${g.completed ? 'solid' : ''}">${p}%</span></span></div>
-    <div class="break-top"><span class="mute">${esc(euro(g.current))} van ${esc(euro(g.target))}</span><span>${esc(euro(remain))} te gaan</span></div>
+    <div class="break-top"><span class="mute amt">${esc(euro(g.current))} gespaard</span><span class="amt">${esc(euro(remain))} resterend</span></div>
     <div class="bar"><i style="width:${clamp(p, 0, 100)}%"></i></div>
     ${g.note ? `<p class="mute small" style="margin:8px 0 0">${esc(g.note)}</p>` : ''}
     <div class="goal-acts">
-      ${g.completed ? '' : `<button class="btn btn-primary btn-sm" type="button" data-deposit="${esc(g.id)}">+ Storten / Bijwerken</button>`}
-      <button class="btn btn-outline btn-sm" type="button" data-edit-goal="${esc(g.id)}">Bewerk</button>
+      ${g.completed ? '' : `<button class="btn btn-primary btn-sm" type="button" data-deposit="${esc(g.id)}">Storten</button>`}
+      <button class="btn btn-outline btn-sm" type="button" data-edit-goal="${esc(g.id)}">Bewerken</button>
       ${g.completed ? '' : `<button class="btn btn-ghost btn-sm" type="button" data-complete-goal="${esc(g.id)}">Afronden</button>`}
       <button class="btn btn-ghost btn-sm" type="button" data-del-goal="${esc(g.id)}">Verwijder</button>
     </div>
@@ -1029,6 +1142,29 @@ document.body.addEventListener('click', async (e) => {
     render();
     return;
   }
+  if (t.dataset.gotoMonth) {
+    txPeriod = 'maand';
+    setMonth(t.dataset.gotoMonth);
+    return;
+  }
+  if (t.dataset.gotoQuarter) {
+    txPeriod = 'kwartaal';
+    txQuarter = Number(t.dataset.gotoQuarter) || 1;
+    txYear = Number(t.dataset.gotoYear) || quarterOf(state.month).year;
+    render();
+    return;
+  }
+  if (t.dataset.gotoYear && !t.dataset.gotoQuarter) {
+    txPeriod = 'jaar';
+    txYear = Number(t.dataset.gotoYear) || quarterOf(state.month).year;
+    render();
+    return;
+  }
+  if (t.dataset.clearTxquery) {
+    txQuery = '';
+    render();
+    return;
+  }
   if (t.dataset.gotoAllTx) {
     resetTxFilters();
     txPeriod = 'alles';
@@ -1099,6 +1235,14 @@ document.body.addEventListener('click', async (e) => {
     const tx = bookRecurringThisMonth(state, r, state.month);
     if (!tx) { toast('Boeken mislukt'); return; }
     persist(); render(); toast('Geboekt voor deze maand');
+    return;
+  }
+  if (t.dataset.unbookRec) {
+    const r = state.recurring.find((x) => x.id === t.dataset.unbookRec);
+    if (!r) { toast('Vaste last niet gevonden'); return; }
+    const tx = unbookRecurringThisMonth(state, r, state.month);
+    if (!tx) { toast('Geen boeking om ongedaan te maken'); return; }
+    persist(); render(); toast('Boeking ongedaan gemaakt');
     return;
   }
   if (t.dataset.pauseRec) {
@@ -1284,6 +1428,7 @@ onSync(async (sync) => {
     await afterLogin();
   }
   if (!id) cloudUserId = null;
+  renderCloudBanner();
 });
 
 async function boot() {

@@ -679,12 +679,31 @@ export function recurringBookedInMonth(state, rec, month = state.month) {
   });
 }
 
+export function bookedRecurringTransaction(state, rec, month = state.month) {
+  if (!rec) return null;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  const inPeriod = (tx) => {
+    const d = String(tx.date || '');
+    return d >= start && d <= end;
+  };
+  const rows = (state.transactions || []).filter(inPeriod);
+  return rows.find((tx) => tx.recurringId === rec.id && !isRepeating(tx.recurrence))
+    || rows.find((tx) => tx.recurringId === rec.id)
+    || rows.find((tx) => (
+      tx.description === rec.name
+      && Math.abs((Number(tx.amount) || 0) - (Number(rec.amount) || 0)) < 0.001
+      && normalizeTxType(tx.type) === normalizeTxType(rec.type)
+    ))
+    || null;
+}
+
 export function bookRecurringThisMonth(state, rec, month = state.month) {
   if (!rec || rec.active === false || recurringBookedInMonth(state, rec, month)) return null;
   const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
   const today = isoDate(new Date());
   let date = rec.nextDate;
   if (!date || date < start || date > end) date = today >= start && today <= end ? today : start;
+  const previousNextDate = rec.nextDate || '';
   const tx = saveTransaction(state, {
     type: rec.type || 'uitgave',
     amount: rec.amount,
@@ -699,9 +718,28 @@ export function bookRecurringThisMonth(state, rec, month = state.month) {
     accountId: rec.accountId || defaultAccountId(state, rec.scope),
     recurringId: rec.id
   });
+  rec.nextDateBeforeBook = previousNextDate;
   let guard = 0;
   while (rec.nextDate && rec.nextDate <= end && guard++ < 24) advanceRecurring(rec);
   return tx;
+}
+
+export function unbookRecurringThisMonth(state, rec, month = state.month) {
+  if (!rec) return null;
+  const tx = bookedRecurringTransaction(state, rec, month);
+  if (!tx) return null;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  const bookedDate = tx.date;
+  const previousNextDate = rec.nextDateBeforeBook;
+  const removed = removeTransaction(state, tx.id);
+  if (!removed) return null;
+  if (previousNextDate) {
+    rec.nextDate = previousNextDate;
+  } else if (!isRepeating(removed.recurrence) && bookedDate >= start && bookedDate <= end && rec.nextDate && rec.nextDate > end) {
+    rec.nextDate = bookedDate;
+  }
+  delete rec.nextDateBeforeBook;
+  return removed;
 }
 
 export function goalRemaining(goal) {
@@ -990,6 +1028,62 @@ export function periodRange(period = {}) {
 
 export function storedTransactions(state) {
   return sortOccurrences(scopedState(state).transactions.map((tx) => decorateOccurrence(tx, tx.date)));
+}
+
+export function storedOutsidePeriod(state, period = {}) {
+  const range = periodRange({
+    ...period,
+    startDay: Number(state.settings && state.settings.monthStartDay) || 1,
+    month: period.month || state.month
+  });
+  if (range.type === 'alles') {
+    return { rows: [], count: 0, income: 0, expense: 0, net: 0, upcoming: [], earlier: [], range };
+  }
+  const rows = storedTransactions(state).filter((tx) => {
+    const d = String(tx.date || '');
+    return d < range.start || d > range.end;
+  });
+  const upcoming = rows.filter((tx) => String(tx.date || '') > range.end);
+  const earlier = rows.filter((tx) => String(tx.date || '') < range.start);
+  const totals = totalsFromRows(rows);
+  return {
+    rows,
+    count: rows.length,
+    income: totals.income,
+    expense: totals.expense,
+    net: totals.net,
+    upcoming,
+    earlier,
+    range
+  };
+}
+
+export function categoryReservedMonthly(state, categoryId) {
+  const total = scopedState(state).recurring
+    .filter((r) => r.active !== false && r.categoryId === categoryId && normalizeTxType(r.type) !== 'inkomst')
+    .reduce((sum, r) => sum + monthlyEquivalent(r), 0);
+  return Math.round(total * 100) / 100;
+}
+
+function similarAmount(a, b) {
+  const left = Number(a) || 0;
+  const right = Number(b) || 0;
+  if (Math.abs(left - right) < 0.05) return true;
+  const max = Math.max(Math.abs(left), Math.abs(right), 1);
+  return Math.abs(left - right) / max <= 0.08;
+}
+
+export function similarRecurring(state, rec) {
+  if (!rec) return [];
+  return scopedState(state).recurring.filter((other) => {
+    if (!other || other.id === rec.id) return false;
+    if (normalizeTxType(other.type) !== normalizeTxType(rec.type)) return false;
+    const nameHit = namesAlign(rec.name, other.name);
+    const sameCat = !!(other.categoryId && rec.categoryId && other.categoryId === rec.categoryId);
+    const amountHit = similarAmount(other.amount, rec.amount)
+      || similarAmount(monthlyEquivalent(other), monthlyEquivalent(rec));
+    return nameHit || (sameCat && amountHit);
+  });
 }
 
 export function periodTransactions(state, period = {}) {
