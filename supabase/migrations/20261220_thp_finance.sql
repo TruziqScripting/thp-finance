@@ -83,6 +83,26 @@ create table if not exists public.finance_notes (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.finance_salaries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  employer text not null default '',
+  scope text not null default 'prive' check (scope in ('prive', 'zakelijk')),
+  pay_month text not null,
+  pay_date date not null,
+  gross_amount numeric(14,2) not null default 0,
+  net_amount numeric(14,2) not null default 0,
+  tax_withheld numeric(14,2) not null default 0,
+  holiday_allowance numeric(14,2) not null default 0,
+  bonus_amount numeric(14,2) not null default 0,
+  hours_worked numeric(8,2),
+  hourly_rate numeric(10,2),
+  transaction_id uuid references public.finance_transactions (id) on delete set null,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.finance_settings (
   user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
   tax_reserve_rate numeric not null default 35,

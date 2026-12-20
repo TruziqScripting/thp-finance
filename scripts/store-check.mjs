@@ -1,6 +1,7 @@
 import { isUuid, euro, parseAmount } from '../src/format.js';
 import {
-  monthForecast, monthTotals, netWorth, occurrencesInMonth, seedState, taxReserve
+  bookSalaryAsIncome, exportSalaryCSV, filterSalaries, monthForecast, monthTotals, netWorth,
+  occurrencesInMonth, salaryChartMonths, salaryKpis, seedState, taxReserve
 } from '../src/store.js';
 
 const state = seedState();
@@ -13,8 +14,16 @@ const worth = netWorth(state);
 const tax = taxReserve(state, '2026-12');
 const ids = [
   ...state.categories, ...state.transactions, ...state.accounts, ...state.recurring,
-  ...state.goals, ...state.notes, ...state.budgets
+  ...state.goals, ...state.notes, ...state.budgets, ...state.salaries
 ].map((x) => x.id);
+const kpis = salaryKpis(state, '2026', 'alles');
+const priveKpis = salaryKpis(state, '2026', 'prive');
+const chart = salaryChartMonths(state, '2026', 'alles');
+const newest = filterSalaries(state, { year: '2026' })[0];
+const unbooked = state.salaries.find((s) => s.payMonth === '2026-10' && s.scope === 'prive');
+const booked = bookSalaryAsIncome(state, unbooked);
+const bookedAgain = bookSalaryAsIncome(state, unbooked);
+const csv = exportSalaryCSV(state);
 
 const checks = [
   ['euro format', euro(1250) === '€\u00a01.250,00' || euro(1250).includes('1.250,00')],
@@ -29,7 +38,15 @@ const checks = [
   ['forecast has upcoming', forecast.upcoming.length > 0],
   ['net worth positive', worth.total > 0],
   ['tax reserve computed', tax.btwReserve >= 0 && tax.taxReserve >= 0],
-  ['zakelijk scope exists', state.transactions.some((t) => t.scope === 'zakelijk')]
+  ['zakelijk scope exists', state.transactions.some((t) => t.scope === 'zakelijk')],
+  ['demo salaries exist', state.salaries.length >= 12],
+  ['salary newest first', newest && newest.payMonth === '2026-12'],
+  ['2026 salary year total', kpis.netTotal > 30000],
+  ['prive salary average', priveKpis.avgNet > 3000],
+  ['salary chart has 12 months', chart.length === 12 && chart[4].gross > chart[0].gross],
+  ['holiday allowance in may', state.salaries.some((s) => s.payMonth === '2026-05' && s.holidayAllowance > 3000)],
+  ['book salary once', !!booked && booked.type === 'inkomst' && booked.category === 'Salaris' && !bookedAgain],
+  ['salary csv header', csv.startsWith('"id";"werkgever"') || csv.startsWith('id;werkgever') || csv.includes('werkgever')]
 ];
 
 let failed = 0;

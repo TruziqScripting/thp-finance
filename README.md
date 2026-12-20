@@ -4,7 +4,7 @@ Persoonlijke en THP-financiën, in dezelfde compacte THP-stijl als **THP Members
 
 - Vanilla JS + Vite, PWA (`manifest.webmanifest`)
 - Clash Display + Urbanist, strikt monochroom, licht/donker
-- Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes
+- Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Salaris zit onder Overzicht (sub-tab + snelkoppeling)
 - Privé / Zakelijk, vaste lasten, vermogen, maandprognose, BTW-reserve
 - Lokaal bruikbaar zonder login; optioneel inloggen met hetzelfde THP-account als THP OS / THP Members
 
@@ -23,10 +23,10 @@ Live: [https://truziqscripting.github.io/thp-finance/](https://truziqscripting.g
 
 `public/config.js` wijst naar het bestaande THP Supabase-project. De publishable key is publiek; rijen zijn afgeschermd met RLS (`auth.uid() = user_id`).
 
-Inloggen: met e-mailadres en wachtwoord van het THP-account. Alleen bestaande THP-accounts. De sessie staat in `localStorage` onder `thpm-auth`, dezelfde sleutel als THP OS en THP Members op `truziqscripting.github.io`. Wie daar al is ingelogd, is in THP Finance ook ingelogd. Uitloggen, inloggen of een token-refresh in een andere tab wordt via `storage`-events overgenomen. Zonder login blijft de app lokaal werken. Na inloggen laadt de app de tabellen `finance_accounts`, `finance_transactions`, `finance_budgets`, `finance_recurring`, `finance_goals`, `finance_notes` en `finance_settings`. Wijzigingen gaan automatisch naar de cloud. Lokale items van vóór het inloggen upload je met **Lokale data uploaden naar cloud**.
+Inloggen: met e-mailadres en wachtwoord van het THP-account. Alleen bestaande THP-accounts. De sessie staat in `localStorage` onder `thpm-auth`, dezelfde sleutel als THP OS en THP Members op `truziqscripting.github.io`. Wie daar al is ingelogd, is in THP Finance ook ingelogd. Uitloggen, inloggen of een token-refresh in een andere tab wordt via `storage`-events overgenomen. Zonder login blijft de app lokaal werken. Na inloggen laadt de app de tabellen `finance_accounts`, `finance_transactions`, `finance_budgets`, `finance_recurring`, `finance_goals`, `finance_notes`, `finance_salaries` en `finance_settings`. Wijzigingen gaan automatisch naar de cloud. Lokale items van vóór het inloggen upload je met **Lokale data uploaden naar cloud**.
 
 Het live schema staat ter documentatie in `supabase/migrations/20261220_thp_finance.sql`. De tabellen bestaan al op het THP-project; voer die SQL niet opnieuw uit tegen productie.
 
 ## Data
 
-Bij het eerste bezoek laadt de app voorbeelddata voor december 2026. Via Instellingen kun je thema wisselen, JSON/CSV exporteren, een back-up importeren, voorbeelddata laden of de app legen.
+Bij het eerste bezoek laadt de app voorbeelddata voor december 2026, inclusief Nederlandse loonstroken. Via Instellingen kun je thema wisselen, JSON/CSV exporteren (ook het salarisoverzicht), een back-up importeren, voorbeelddata laden of de app legen.

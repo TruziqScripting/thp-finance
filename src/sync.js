@@ -267,6 +267,24 @@ export async function pushState(state) {
       tag: (n.tags || []).join(', ') || (n.scope === 'zakelijk' ? 'THP' : ''),
       pinned: !!n.pinned, created_at: stamp(n.createdAt)
     }));
+    const txIds = new Set(txs.map((t) => t.id));
+    const salaries = (state.salaries || []).map((s) => rowUser(uid, {
+      id: s.id,
+      employer: s.employer || '',
+      scope: s.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+      pay_month: s.payMonth,
+      pay_date: s.payDate,
+      gross_amount: num(s.grossAmount),
+      net_amount: num(s.netAmount),
+      tax_withheld: num(s.taxWithheld),
+      holiday_allowance: num(s.holidayAllowance),
+      bonus_amount: num(s.bonusAmount),
+      hours_worked: s.hoursWorked == null || s.hoursWorked === '' ? null : num(s.hoursWorked),
+      hourly_rate: s.hourlyRate == null || s.hourlyRate === '' ? null : num(s.hourlyRate),
+      transaction_id: s.transactionId && isUuid(s.transactionId) && txIds.has(s.transactionId) ? s.transactionId : null,
+      note: s.note || '',
+      created_at: stamp(s.createdAt)
+    }));
 
     const settingsRes = await sb.from('finance_settings').upsert(settings, { onConflict: 'user_id' });
     if (settingsRes.error) throw settingsRes.error;
@@ -276,7 +294,9 @@ export async function pushState(state) {
     await upsert(sb, 'finance_recurring', recs);
     await upsert(sb, 'finance_goals', goals);
     await upsert(sb, 'finance_notes', notes);
+    await upsert(sb, 'finance_salaries', salaries);
 
+    await pruneMissing(sb, uid, 'finance_salaries', salaries.map((c) => c.id));
     await pruneMissing(sb, uid, 'finance_transactions', txs.map((c) => c.id));
     await pruneMissing(sb, uid, 'finance_accounts', accs.map((c) => c.id));
     await pruneMissing(sb, uid, 'finance_budgets', buds.map((c) => c.id));
@@ -311,20 +331,22 @@ export async function pullState(localState) {
   setStatus('bezig');
   const uid = user.id;
   try {
-    const [settings, accs, txs, buds, recs, goals, notes] = await Promise.all([
+    const [settings, accs, txs, buds, recs, goals, notes, salaries] = await Promise.all([
       sb.from('finance_settings').select('*').eq('user_id', uid).maybeSingle(),
       sb.from('finance_accounts').select('*').eq('user_id', uid),
       sb.from('finance_transactions').select('*').eq('user_id', uid),
       sb.from('finance_budgets').select('*').eq('user_id', uid),
       sb.from('finance_recurring').select('*').eq('user_id', uid),
       sb.from('finance_goals').select('*').eq('user_id', uid),
-      sb.from('finance_notes').select('*').eq('user_id', uid)
+      sb.from('finance_notes').select('*').eq('user_id', uid),
+      sb.from('finance_salaries').select('*').eq('user_id', uid)
     ]);
-    for (const r of [settings, accs, txs, buds, recs, goals, notes]) if (r.error) throw r.error;
+    for (const r of [settings, accs, txs, buds, recs, goals, notes, salaries]) if (r.error) throw r.error;
     const empty = !(accs.data || []).length && !(txs.data || []).length && !(buds.data || []).length
-      && !(recs.data || []).length && !(goals.data || []).length && !(notes.data || []).length && !settings.data;
+      && !(recs.data || []).length && !(goals.data || []).length && !(notes.data || []).length
+      && !(salaries.data || []).length && !settings.data;
     if (empty) {
-      pendingUpload = localHasFinanceData(localState || { transactions: [], recurring: [], goals: [], notes: [], accounts: [], categories: [] });
+      pendingUpload = localHasFinanceData(localState || { transactions: [], recurring: [], goals: [], notes: [], salaries: [], accounts: [], categories: [] });
       setStatus('cloud');
       return { state: null, empty: true };
     }
@@ -376,7 +398,25 @@ export async function pullState(localState) {
           createdAt: Date.parse(n.created_at) || Date.now(),
           updatedAt: Date.parse(n.updated_at) || Date.now()
         };
-      })
+      }),
+      salaries: (salaries.data || []).map((s) => ({
+        id: s.id,
+        employer: s.employer || '',
+        scope: s.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+        payMonth: s.pay_month,
+        payDate: dateOnly(s.pay_date),
+        grossAmount: num(s.gross_amount),
+        netAmount: num(s.net_amount),
+        taxWithheld: num(s.tax_withheld),
+        holidayAllowance: num(s.holiday_allowance),
+        bonusAmount: num(s.bonus_amount),
+        hoursWorked: s.hours_worked == null ? null : num(s.hours_worked),
+        hourlyRate: s.hourly_rate == null ? null : num(s.hourly_rate),
+        transactionId: s.transaction_id || null,
+        note: s.note || '',
+        createdAt: Date.parse(s.created_at) || Date.now(),
+        updatedAt: Date.parse(s.updated_at) || Date.now()
+      }))
     });
     if (settings.data && settings.data.theme && typeof window !== 'undefined' && window.thpTheme) {
       if (settings.data.theme === 'dark') window.thpTheme(true);

@@ -1,11 +1,12 @@
 import './styles.css';
 import './tiles.css';
-import { clamp, esc, euro, euroSigned, formatDate, formatStamp, isoDate, monthLabel, parseAmount, pct, shiftMonth, uid } from './format.js';
+import { MONTHS_SHORT, clamp, esc, euro, euroSigned, formatDate, formatStamp, isoDate, monthLabel, parseAmount, pct, shiftMonth, uid } from './format.js';
 import {
-  ACCOUNT_TYPES, BTW_RATES, RECUR, SCOPES, accountById, advanceRecurring, categoryById,
-  download, emptyState, exportCSV, exportJSON, loadState, localHasFinanceData,
-  monthForecast, monthTotals, monthTransactions, netWorth, normalize, recurringTotals,
-  saveState, scopedState, seedState, syncBudgetRows, taxReserve
+  ACCOUNT_TYPES, BTW_RATES, RECUR, SCOPES, accountById, advanceRecurring, bookSalaryAsIncome,
+  categoryById, download, emptyState, exportCSV, exportJSON, exportSalaryCSV, filterSalaries,
+  loadState, localHasFinanceData, monthForecast, monthTotals, monthTransactions, netWorth,
+  normalize, recurringTotals, salaryAlreadyBooked, salaryChartMonths, salaryEmployers,
+  salaryKpis, salaryYears, saveState, scopedState, seedState, syncBudgetRows, taxReserve
 } from './store.js';
 import {
   getSyncState, initSync, markPendingUpload, onSync, pullState, pushState, schedulePush,
@@ -20,6 +21,7 @@ const TABS = [
   { id: 'doelen', label: 'Doelen', icon: 'goal' },
   { id: 'notes', label: 'Notes', icon: 'note' }
 ];
+const ROUTES = [...TABS.map((t) => t.id), 'salaris'];
 
 const ICONS = {
   home: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11.5 12 4l8 7.5"/><path d="M6.5 10.5V20h11V10.5"/></svg>',
@@ -27,6 +29,7 @@ const ICONS = {
   budget: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M8 15h3"/></svg>',
   goal: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>',
   note: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4h8l4 4v12H7z"/><path d="M15 4v4h4M9 12h6M9 16h4"/></svg>',
+  pay: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M3.5 10h17M8 14h3"/></svg>',
   plus: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>',
   chevL: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 5 8 12l7 7"/></svg>',
   chevR: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 5 7 7-7 7"/></svg>'
@@ -41,6 +44,8 @@ let txType = 'alles';
 let txCat = 'alles';
 let noteQuery = '';
 let noteTag = 'alles';
+let salaryYear = String(new Date().getFullYear());
+let salaryEmployer = 'alles';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -89,19 +94,32 @@ function renderChrome() {
 }
 
 function renderTabs() {
-  tabbar.innerHTML = TABS.map((t) => `<a href="#/${t.id}" class="${route === t.id ? 'active' : ''}" data-tab="${t.id}">${ICONS[t.icon]}<span>${t.label}</span></a>`).join('');
+  tabbar.innerHTML = TABS.map((t) => {
+    const active = route === t.id || (t.id === 'overzicht' && route === 'salaris');
+    return `<a href="#/${t.id}" class="${active ? 'active' : ''}" data-tab="${t.id}">${ICONS[t.icon]}<span>${t.label}</span></a>`;
+  }).join('');
+}
+
+function overviewSeg(active) {
+  return `<div class="seg" style="margin-bottom:12px">
+      <button type="button" class="${active === 'overzicht' ? 'on' : ''}" data-ovtab="overzicht">Overzicht</button>
+      <button type="button" class="${active === 'vermogen' ? 'on' : ''}" data-ovtab="vermogen">Vermogen</button>
+      <button type="button" class="${active === 'salaris' ? 'on' : ''}" data-ovtab="salaris">Salaris</button>
+    </div>`;
 }
 
 function render() {
   renderChrome();
   renderTabs();
-  const view = ({ overzicht: viewOverview, transacties: viewTx, budget: viewBudget, doelen: viewGoals, notes: viewNotes })[route] || viewOverview;
+  const view = ({ overzicht: viewOverview, transacties: viewTx, budget: viewBudget, doelen: viewGoals, notes: viewNotes, salaris: viewSalary })[route] || viewOverview;
   app.innerHTML = `<div class="page">${scopeBar()}${view()}</div>`;
 }
 
 function viewOverview() {
   if (overviewTab === 'vermogen') return viewWealth();
+  if (route === 'salaris') return viewSalary();
   const t = monthTotals(state);
+  const lastSal = filterSalaries(state, { year: 'alles' })[0];
   const save = t.income ? Math.round((t.net / t.income) * 100) : 0;
   const expenseCats = cats('uitgave');
   const budgetTotal = expenseCats.reduce((s, c) => s + (Number(c.budget) || 0), 0);
@@ -121,10 +139,7 @@ function viewOverview() {
   return `
     <p class="eyebrow">Financiën</p>
     <div class="hub-head"><div><h1 class="h1">Overzicht</h1></div></div>
-    <div class="seg" style="margin-bottom:12px">
-      <button type="button" class="${overviewTab === 'overzicht' ? 'on' : ''}" data-ovtab="overzicht">Overzicht</button>
-      <button type="button" class="${overviewTab === 'vermogen' ? 'on' : ''}" data-ovtab="vermogen">Vermogen</button>
-    </div>
+    ${overviewSeg('overzicht')}
     ${monthBar()}
     <div class="card kpi-wide">
       <span class="eyebrow">Netto saldo</span>
@@ -137,6 +152,11 @@ function viewOverview() {
       <div class="thp-tile"><span class="thp-tile__icon">${ICONS.goal}</span><span class="thp-tile__label">Spaarquote</span><span class="thp-tile__sub">${save}%</span></div>
       <div class="thp-tile ${budgetUsed > budgetTotal && budgetTotal ? 'stat alert' : ''}"><span class="thp-tile__icon">${ICONS.home}</span><span class="thp-tile__label">Budget</span><span class="thp-tile__sub">${budgetTotal ? budgetPct + '%' : '—'}</span></div>
     </div>
+    <a class="thp-tile thp-tile--wide sal-short" href="#/salaris">
+      <span class="thp-tile__icon">${ICONS.pay}</span>
+      <span class="sal-short-tx"><span class="thp-tile__label">Salaris</span><span class="thp-tile__sub">${lastSal ? esc(euro(lastSal.netAmount)) + ' · ' + esc(monthLabel(lastSal.payMonth)) + ' · ' + esc(lastSal.employer) : 'Loonstroken, jaaroverzicht en boeken als inkomst'}</span></span>
+      <span class="mute small">Open</span>
+    </a>
     <button class="btn btn-primary btn-block" type="button" data-act="new-tx">${ICONS.plus} Nieuwe transactie</button>
     <p class="sec">Maandprognose</p>
     <div class="card kpi-wide">
@@ -176,10 +196,7 @@ function viewWealth() {
     <p class="eyebrow">Rekeningen</p>
     <div class="hub-head"><div><h1 class="h1">Vermogen</h1></div>
       <button class="btn btn-primary btn-sm" type="button" data-act="new-acc">${ICONS.plus} Rekening</button></div>
-    <div class="seg" style="margin-bottom:12px">
-      <button type="button" data-ovtab="overzicht">Overzicht</button>
-      <button type="button" class="on" data-ovtab="vermogen">Vermogen</button>
-    </div>
+    ${overviewSeg('vermogen')}
     <div class="card kpi-wide">
       <span class="eyebrow">Totale vermogen</span>
       <strong>${esc(euro(w.total))}</strong>
@@ -199,6 +216,123 @@ function viewWealth() {
         </div>
       </article>`;
     }).join('') : empty('Nog geen rekeningen', 'Voeg een betaal-, spaar- of zakelijke rekening toe.')}
+  `;
+}
+
+function amtField(n) {
+  return n == null || n === '' ? '' : String(n).replace('.', ',');
+}
+
+function yearBar() {
+  const years = salaryYears(state);
+  return `<div class="chips scroll" role="tablist" aria-label="Jaarfilter">
+    <button class="chip ${salaryYear === 'alles' ? 'on' : ''}" type="button" data-salyear="alles">Alle jaren</button>
+    ${years.map((y) => `<button class="chip ${salaryYear === y ? 'on' : ''}" type="button" data-salyear="${esc(y)}">${esc(y)}</button>`).join('')}
+  </div>`;
+}
+
+function salaryChart(months) {
+  const max = Math.max(1, ...months.map((m) => Math.max(m.gross, m.net)));
+  const w = 360;
+  const h = 188;
+  const padL = 6;
+  const padB = 32;
+  const padT = 10;
+  const innerW = w - padL * 2;
+  const innerH = h - padB - padT;
+  const group = innerW / Math.max(months.length, 1);
+  const barW = Math.min(9, Math.max(4, group * 0.28));
+  const bars = months.map((m, i) => {
+    const cx = padL + group * i + group / 2;
+    const gh = (m.gross / max) * innerH;
+    const nh = (m.net / max) * innerH;
+    const gy = padT + innerH - gh;
+    const ny = padT + innerH - nh;
+    const short = MONTHS_SHORT[Number(m.key.slice(5)) - 1] || m.key.slice(5);
+    return `<g>
+      <rect class="sal-bar-gross" x="${(cx - barW - 1).toFixed(1)}" y="${gy.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(gh, m.gross ? 2 : 0).toFixed(1)}" rx="2"/>
+      <rect class="sal-bar-net" x="${(cx + 1).toFixed(1)}" y="${ny.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(nh, m.net ? 2 : 0).toFixed(1)}" rx="2"/>
+      <text class="sal-bar-lbl" x="${cx.toFixed(1)}" y="${h - 8}" text-anchor="middle">${short}</text>
+    </g>`;
+  }).join('');
+  return `<div class="card sal-chart">
+    <div class="sal-legend"><span><i class="gross"></i>Bruto</span><span><i class="net"></i>Netto</span></div>
+    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Bruto versus netto per maand">${bars}</svg>
+  </div>`;
+}
+
+function salaryCard(s) {
+  const booked = salaryAlreadyBooked(state, s);
+  const hours = s.hoursWorked != null && s.hourlyRate != null
+    ? `${String(s.hoursWorked).replace('.', ',')} u × ${euro(s.hourlyRate)}`
+    : '';
+  return `<article class="card sal-card">
+    <div class="sal-top">
+      <div>
+        <b>${esc(monthLabel(s.payMonth))}</b>
+        <div class="mute small">${esc(s.employer)} · ${esc(scopeLabel(s.scope))} · ${esc(formatDate(s.payDate))}${booked ? ' · geboekt' : ''}</div>
+      </div>
+      <span class="sal-net">${esc(euro(s.netAmount))}</span>
+    </div>
+    <div class="sal-meta">
+      <span>Bruto ${esc(euro(s.grossAmount))}</span>
+      <span>Inhoudingen ${esc(euro(s.taxWithheld))}</span>
+      ${hours ? `<span>${esc(hours)}</span>` : ''}
+      ${s.holidayAllowance ? `<span>Vakantiegeld ${esc(euro(s.holidayAllowance))}</span>` : ''}
+      ${s.bonusAmount ? `<span>Bonus ${esc(euro(s.bonusAmount))}</span>` : ''}
+    </div>
+    ${s.note ? `<p class="mute small" style="margin:8px 0 0">${esc(s.note)}</p>` : ''}
+    <div class="goal-acts">
+      ${booked ? '' : `<button class="btn btn-primary btn-sm" type="button" data-book-sal="${esc(s.id)}">Boek als inkomst</button>`}
+      <button class="btn btn-outline btn-sm" type="button" data-edit-sal="${esc(s.id)}">Bewerk</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-del-sal="${esc(s.id)}">Verwijder</button>
+    </div>
+  </article>`;
+}
+
+function viewSalary() {
+  const kpis = salaryKpis(state, salaryYear);
+  const months = salaryChartMonths(state, salaryYear);
+  const employers = salaryEmployers(state);
+  const rows = filterSalaries(state, { year: salaryYear, employer: salaryEmployer });
+  const last = kpis.last;
+  const yearLabel = salaryYear === 'alles' ? 'alle jaren' : salaryYear;
+  return `
+    <p class="eyebrow">Loonstroken</p>
+    <div class="hub-head"><div><h1 class="h1">Salaris</h1></div>
+      <button class="btn btn-primary btn-sm" type="button" data-act="new-sal">${ICONS.plus} Loonstrook</button></div>
+    ${overviewSeg('salaris')}
+    ${yearBar()}
+    <div class="stats sal-kpis">
+      <div class="stat">
+        <span>Laatste netto salaris</span>
+        <b>${last ? esc(euro(last.netAmount)) : '—'}</b>
+        <span>${last ? esc(monthLabel(last.payMonth)) + ' · ' + esc(last.employer) : 'Nog geen loonstrook'}</span>
+      </div>
+      <div class="stat">
+        <span>Gemiddeld netto / maand</span>
+        <b>${esc(euro(kpis.avgNet))}</b>
+        <span>${kpis.monthCount} ${kpis.monthCount === 1 ? 'maand' : 'maanden'} · ${esc(yearLabel)}</span>
+      </div>
+      <div class="stat">
+        <span>Jaartotaal netto</span>
+        <b>${esc(euro(kpis.netTotal))}</b>
+        <span>Bruto ${esc(euro(kpis.grossTotal))} · netto-ratio ${String(kpis.ratio).replace('.', ',')}%</span>
+      </div>
+      <div class="stat">
+        <span>Vakantiegeld & toeslagen</span>
+        <b>${esc(euro(kpis.holidayTotal + kpis.bonusTotal))}</b>
+        <span>Vakantiegeld ${esc(euro(kpis.holidayTotal))} · bonus ${esc(euro(kpis.bonusTotal))}</span>
+      </div>
+    </div>
+    <p class="sec">Bruto vs. netto</p>
+    ${months.some((m) => m.gross || m.net) ? salaryChart(months) : empty('Nog geen grafiek', 'Voeg loonstroken toe om bruto en netto per maand te zien.')}
+    <p class="sec">Salarisoverzicht</p>
+    <div class="chips scroll">
+      <button class="chip ${salaryEmployer === 'alles' ? 'on' : ''}" type="button" data-salemp="alles">Alle werkgevers</button>
+      ${employers.map((name) => `<button class="chip ${salaryEmployer === name ? 'on' : ''}" type="button" data-salemp="${esc(name)}">${esc(name)}</button>`).join('')}
+    </div>
+    ${rows.length ? rows.map(salaryCard).join('') : empty('Geen loonstroken', 'Pas het jaar of de werkgever aan, of voeg een salaris toe.')}
   `;
 }
 
@@ -595,6 +729,141 @@ function openAcc(a) {
   });
 }
 
+function salaryForm(s) {
+  const month = s?.payMonth || state.month || isoDate(new Date()).slice(0, 7);
+  const booked = s ? salaryAlreadyBooked(state, s) : false;
+  return `
+    <span class="sh-t">${s ? 'Loonstrook bewerken' : 'Nieuwe loonstrook'}</span>
+    <form class="form" id="salForm" style="padding:0">
+      ${field('Werkgever / bron', `<input name="employer" maxlength="80" value="${esc(s?.employer || '')}" placeholder="Bijv. Atelier Pulse BV" required>`)}
+      ${scopeField(s?.scope)}
+      ${field('Maand', `<input name="payMonth" type="month" value="${esc(month)}" required>`)}
+      ${field('Uitbetalingsdatum', `<input name="payDate" type="date" value="${esc(s?.payDate || month + '-25')}" required>`)}
+      ${field('Bruto (€)', `<input name="grossAmount" inputmode="decimal" placeholder="0,00" value="${s ? amtField(s.grossAmount) : ''}" required>`)}
+      ${field('Netto (€)', `<input name="netAmount" inputmode="decimal" placeholder="0,00" value="${s ? amtField(s.netAmount) : ''}" required>`)}
+      ${field('Loonheffing / inhoudingen (€)', `<input name="taxWithheld" inputmode="decimal" placeholder="0,00" value="${s ? amtField(s.taxWithheld) : ''}">`)}
+      <div class="sal-help">
+        <button class="btn btn-outline btn-sm" type="button" data-sal-tax>Inhoudingen uit bruto − netto</button>
+        <button class="btn btn-outline btn-sm" type="button" data-sal-gross>Bruto uit uren × uurloon</button>
+        <button class="btn btn-outline btn-sm" type="button" data-sal-holiday>+8% vakantiegeld</button>
+      </div>
+      ${field('Vakantiegeld (€)', `<input name="holidayAllowance" inputmode="decimal" placeholder="0,00" value="${s ? amtField(s.holidayAllowance) : '0'}">`)}
+      ${field('Bonus / toeslagen (€)', `<input name="bonusAmount" inputmode="decimal" placeholder="0,00" value="${s ? amtField(s.bonusAmount) : '0'}">`)}
+      ${field('Gewerkte uren (optioneel)', `<input name="hoursWorked" inputmode="decimal" placeholder="Bijv. 160" value="${s && s.hoursWorked != null ? amtField(s.hoursWorked) : ''}">`)}
+      ${field('Uurloon (optioneel)', `<input name="hourlyRate" inputmode="decimal" placeholder="Bijv. 27,19" value="${s && s.hourlyRate != null ? amtField(s.hourlyRate) : ''}">`)}
+      ${field('Notitie', `<textarea name="note" placeholder="Extra toelichting">${esc(s?.note || '')}</textarea>`)}
+      ${booked ? '<p class="mute small">Deze loonstrook is al geboekt als inkomst.</p>' : `<label class="set-row"><span><b>Ook boeken als inkomst</b><small>Maakt een transactie in categorie Salaris</small></span>
+        <span class="switch"><input type="checkbox" name="bookIncome" ${s ? '' : 'checked'}><i></i></span></label>`}
+      <p class="err" id="salErr"></p>
+      <button class="btn btn-primary btn-block" type="submit">${s ? 'Opslaan' : 'Toevoegen'}</button>
+      ${s ? '<button class="btn btn-outline btn-block" type="button" data-del-sal="' + esc(s.id) + '">Verwijderen</button>' : ''}
+      <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
+    </form>`;
+}
+
+function fillSalaryHelpers(form, taxManual) {
+  const grossEl = form.querySelector('[name=grossAmount]');
+  const netEl = form.querySelector('[name=netAmount]');
+  const taxEl = form.querySelector('[name=taxWithheld]');
+  const hoursEl = form.querySelector('[name=hoursWorked]');
+  const rateEl = form.querySelector('[name=hourlyRate]');
+  const holidayEl = form.querySelector('[name=holidayAllowance]');
+  const gross = parseAmount(grossEl.value);
+  const net = parseAmount(netEl.value);
+  if (!taxManual.current && Number.isFinite(gross) && Number.isFinite(net)) {
+    taxEl.value = amtField(Math.max(0, Math.round((gross - net) * 100) / 100));
+  }
+  return { grossEl, netEl, taxEl, hoursEl, rateEl, holidayEl };
+}
+
+function openSalary(s) {
+  const wrap = openSheet(salaryForm(s));
+  const form = wrap.querySelector('#salForm');
+  const taxManual = { current: false };
+  const recalcTax = () => fillSalaryHelpers(form, taxManual);
+  form.querySelector('[name=grossAmount]').addEventListener('input', recalcTax);
+  form.querySelector('[name=netAmount]').addEventListener('input', recalcTax);
+  form.querySelector('[name=taxWithheld]').addEventListener('input', () => { taxManual.current = true; });
+  form.querySelector('[name=hoursWorked]').addEventListener('input', () => {
+    const hours = parseAmount(form.querySelector('[name=hoursWorked]').value);
+    const rate = parseAmount(form.querySelector('[name=hourlyRate]').value);
+    const grossEl = form.querySelector('[name=grossAmount]');
+    if (Number.isFinite(hours) && Number.isFinite(rate) && hours > 0 && rate > 0 && !String(grossEl.value || '').trim()) {
+      grossEl.value = amtField(Math.round(hours * rate * 100) / 100);
+      recalcTax();
+    }
+  });
+  form.querySelector('[name=hourlyRate]').addEventListener('input', () => {
+    form.querySelector('[name=hoursWorked]').dispatchEvent(new Event('input'));
+  });
+  wrap.querySelector('[data-sal-tax]').addEventListener('click', () => {
+    taxManual.current = false;
+    recalcTax();
+  });
+  wrap.querySelector('[data-sal-gross]').addEventListener('click', () => {
+    const hours = parseAmount(form.querySelector('[name=hoursWorked]').value);
+    const rate = parseAmount(form.querySelector('[name=hourlyRate]').value);
+    if (!(hours > 0) || !(rate > 0)) { wrap.querySelector('#salErr').textContent = 'Vul uren en uurloon in om bruto te berekenen.'; return; }
+    form.querySelector('[name=grossAmount]').value = amtField(Math.round(hours * rate * 100) / 100);
+    wrap.querySelector('#salErr').textContent = '';
+    recalcTax();
+  });
+  wrap.querySelector('[data-sal-holiday]').addEventListener('click', () => {
+    const gross = parseAmount(form.querySelector('[name=grossAmount]').value);
+    if (!(gross > 0)) { wrap.querySelector('#salErr').textContent = 'Vul eerst een bruto bedrag in.'; return; }
+    form.querySelector('[name=holidayAllowance]').value = amtField(Math.round(gross * 0.08 * 100) / 100);
+    wrap.querySelector('#salErr').textContent = '';
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const employer = String(fd.get('employer') || '').trim();
+    const payMonth = String(fd.get('payMonth') || '');
+    const payDate = String(fd.get('payDate') || '');
+    const grossAmount = parseAmount(fd.get('grossAmount'));
+    const netAmount = parseAmount(fd.get('netAmount'));
+    let taxWithheld = parseAmount(fd.get('taxWithheld'));
+    const holidayAllowance = parseAmount(fd.get('holidayAllowance') || '0');
+    const bonusAmount = parseAmount(fd.get('bonusAmount') || '0');
+    const hoursRaw = String(fd.get('hoursWorked') || '').trim();
+    const rateRaw = String(fd.get('hourlyRate') || '').trim();
+    const hoursWorked = hoursRaw ? parseAmount(hoursRaw) : null;
+    const hourlyRate = rateRaw ? parseAmount(rateRaw) : null;
+    const err = wrap.querySelector('#salErr');
+    if (!employer || !/^\d{4}-\d{2}$/.test(payMonth) || !payDate) { err.textContent = 'Vul werkgever, maand en uitbetalingsdatum in.'; return; }
+    if (!(grossAmount >= 0) || !(netAmount > 0)) { err.textContent = 'Vul een geldig bruto- en nettobedrag in.'; return; }
+    if (!Number.isFinite(taxWithheld)) taxWithheld = Math.max(0, Math.round((grossAmount - netAmount) * 100) / 100);
+    if (!(holidayAllowance >= 0) || !(bonusAmount >= 0)) { err.textContent = 'Vul geldige bedragen voor vakantiegeld en bonus in.'; return; }
+    if (hoursWorked != null && !(hoursWorked >= 0)) { err.textContent = 'Vul geldige gewerkte uren in.'; return; }
+    if (hourlyRate != null && !(hourlyRate >= 0)) { err.textContent = 'Vul een geldig uurloon in.'; return; }
+    const payload = {
+      employer,
+      scope: fd.get('scope') === 'zakelijk' ? 'zakelijk' : 'prive',
+      payMonth,
+      payDate,
+      grossAmount,
+      netAmount,
+      taxWithheld,
+      holidayAllowance,
+      bonusAmount,
+      hoursWorked,
+      hourlyRate,
+      note: String(fd.get('note') || '').trim(),
+      updatedAt: Date.now()
+    };
+    let row;
+    if (s) {
+      row = state.salaries.find((x) => x.id === s.id);
+      Object.assign(row, payload);
+    } else {
+      row = { id: uid(), transactionId: null, createdAt: Date.now(), ...payload };
+      state.salaries.unshift(row);
+    }
+    if (fd.get('bookIncome') && !salaryAlreadyBooked(state, row)) bookSalaryAsIncome(state, row);
+    persist(); closeSheet(); render(); toast(s ? 'Loonstrook bijgewerkt' : 'Loonstrook toegevoegd');
+  });
+}
+
 function openLogin() {
   const wrap = openSheet(`
     <span class="sh-t">Inloggen met THP-account</span>
@@ -669,6 +938,7 @@ function openSettings() {
     <button class="btn btn-primary btn-block" type="button" data-act="export-json">Exporteer alles als JSON</button>
     <button class="btn btn-outline btn-block" type="button" data-act="import-json">Importeer JSON-back-up</button>
     <button class="btn btn-outline btn-block" type="button" data-act="export-csv">Exporteer transacties als CSV</button>
+    <button class="btn btn-outline btn-block" type="button" data-act="export-sal-csv">Exporteer salarisoverzicht als CSV</button>
     <input class="file-hidden" id="importFile" type="file" accept="application/json,.json">
     <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Sluiten</button>
   `);
@@ -715,7 +985,9 @@ async function addCategory() {
 
 function parseRoute() {
   const h = (location.hash || '#/overzicht').replace(/^#\/?/, '');
-  route = TABS.some((t) => t.id === h) ? h : 'overzicht';
+  route = ROUTES.includes(h) ? h : 'overzicht';
+  if (route === 'salaris') overviewTab = 'salaris';
+  else if (route === 'overzicht' && overviewTab === 'salaris') overviewTab = 'overzicht';
 }
 
 document.getElementById('settingsBtn').addEventListener('click', openSettings);
@@ -728,7 +1000,16 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.closeSheet != null) { closeSheet(); return; }
   if (t.dataset.month) { setMonth(shiftMonth(state.month, Number(t.dataset.month))); return; }
   if (t.dataset.scope) { state.scope = t.dataset.scope; persist(); render(); return; }
-  if (t.dataset.ovtab) { overviewTab = t.dataset.ovtab; render(); return; }
+  if (t.dataset.ovtab) {
+    const tab = t.dataset.ovtab;
+    if (tab === 'salaris') { location.hash = '#/salaris'; return; }
+    overviewTab = tab;
+    if (route === 'salaris') { location.hash = '#/overzicht'; return; }
+    render();
+    return;
+  }
+  if (t.dataset.salyear) { salaryYear = t.dataset.salyear; render(); return; }
+  if (t.dataset.salemp) { salaryEmployer = t.dataset.salemp; render(); return; }
   if (t.dataset.budtab) { budgetTab = t.dataset.budtab; render(); return; }
   if (t.dataset.act === 'new-tx') { openTx(null); return; }
   if (t.dataset.act === 'new-goal') { openGoal(null); return; }
@@ -736,6 +1017,7 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.act === 'new-cat') { addCategory(); return; }
   if (t.dataset.act === 'new-rec') { openRec(null); return; }
   if (t.dataset.act === 'new-acc') { openAcc(null); return; }
+  if (t.dataset.act === 'new-sal') { openSalary(null); return; }
   if (t.dataset.act === 'login') { closeSheet(); openLogin(); return; }
   if (t.dataset.editTx) { openTx(state.transactions.find((x) => x.id === t.dataset.editTx)); return; }
   if (t.dataset.editGoal) { openGoal(state.goals.find((x) => x.id === t.dataset.editGoal)); return; }
@@ -743,6 +1025,16 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.editBudget) { openBudget(categoryById(state, t.dataset.editBudget)); return; }
   if (t.dataset.editRec) { openRec(state.recurring.find((x) => x.id === t.dataset.editRec)); return; }
   if (t.dataset.editAcc) { openAcc(state.accounts.find((x) => x.id === t.dataset.editAcc)); return; }
+  if (t.dataset.editSal) { openSalary(state.salaries.find((x) => x.id === t.dataset.editSal)); return; }
+  if (t.dataset.bookSal) {
+    const sal = state.salaries.find((x) => x.id === t.dataset.bookSal);
+    if (!sal) return;
+    if (salaryAlreadyBooked(state, sal)) { toast('Deze maand is al geboekt als inkomst'); return; }
+    const tx = bookSalaryAsIncome(state, sal);
+    if (!tx) { toast('Boeken mislukt. Controleer het nettobedrag.'); return; }
+    persist(); render(); toast('Geboekt als inkomst');
+    return;
+  }
   if (t.dataset.txtype) { txType = t.dataset.txtype; render(); return; }
   if (t.dataset.txcat) { txCat = t.dataset.txcat; render(); return; }
   if (t.dataset.ntag) { noteTag = t.dataset.ntag; render(); return; }
@@ -800,6 +1092,7 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.delTx) {
     if (await ui.confirm({ title: 'Transactie verwijderen?', message: 'Deze transactie wordt definitief verwijderd.', confirm: 'Verwijderen', danger: true })) {
       state.transactions = state.transactions.filter((x) => x.id !== t.dataset.delTx);
+      (state.salaries || []).forEach((sal) => { if (sal.transactionId === t.dataset.delTx) sal.transactionId = null; });
       persist(); closeSheet(); render(); toast('Transactie verwijderd');
     }
     return;
@@ -815,6 +1108,13 @@ document.body.addEventListener('click', async (e) => {
     if (await ui.confirm({ title: 'Vaste last verwijderen?', message: 'Deze post verdwijnt uit je vaste lasten.', confirm: 'Verwijderen', danger: true })) {
       state.recurring = state.recurring.filter((x) => x.id !== t.dataset.delRec);
       persist(); render(); toast('Vaste last verwijderd');
+    }
+    return;
+  }
+  if (t.dataset.delSal) {
+    if (await ui.confirm({ title: 'Loonstrook verwijderen?', message: 'Deze salarisregel verdwijnt. Een gekoppelde inkomst blijft staan.', confirm: 'Verwijderen', danger: true })) {
+      state.salaries = state.salaries.filter((x) => x.id !== t.dataset.delSal);
+      persist(); closeSheet(); render(); toast('Loonstrook verwijderd');
     }
     return;
   }
@@ -847,7 +1147,7 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
   if (t.dataset.act === 'clear-app') {
-    if (await ui.confirm({ title: 'Lege app starten?', message: 'Alle transacties, doelen en notities worden gewist. Standaardcategorieën blijven staan.', confirm: 'Wissen', danger: true })) {
+    if (await ui.confirm({ title: 'Lege app starten?', message: 'Alle transacties, salarissen, doelen en notities worden gewist. Standaardcategorieën blijven staan.', confirm: 'Wissen', danger: true })) {
       const month = state.month;
       state = emptyState(); state.month = month; persist(); closeSheet(); render(); toast('App geleegd');
     }
@@ -861,6 +1161,11 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.act === 'export-csv') {
     download('thp-finance-transacties.csv', exportCSV(state), 'text/csv;charset=utf-8');
     toast('CSV geëxporteerd');
+    return;
+  }
+  if (t.dataset.act === 'export-sal-csv') {
+    download('thp-finance-salaris.csv', exportSalaryCSV(state), 'text/csv;charset=utf-8');
+    toast('Salaris-CSV geëxporteerd');
     return;
   }
   if (t.dataset.act === 'import-json') {
