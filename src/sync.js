@@ -53,7 +53,7 @@ export function getClient() {
         flowType: 'pkce',
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        detectSessionInUrl: false,
         storageKey: AUTH_STORAGE_KEY
       }
     });
@@ -129,15 +129,15 @@ function bindSharedAuthSync() {
   });
 }
 
-function authMessage(error, fallback, kind) {
+function authMessage(error, fallback) {
   const msg = (error && error.message) || '';
-  if (kind === 'password' && /invalid login credentials|invalid_credentials|invalid email or password/i.test(msg)) {
+  if (/invalid login credentials|invalid_credentials|invalid email or password/i.test(msg)) {
     return 'Onjuist e-mailadres of wachtwoord.';
   }
   if (/email not confirmed/i.test(msg)) return 'Dit e-mailadres is nog niet bevestigd.';
-  if (/signups not allowed|user not found|otp_disabled/i.test(msg)) return 'Dit e-mailadres hoort niet bij een THP-account.';
+  if (/signups not allowed|user not found/i.test(msg)) return 'Dit e-mailadres hoort niet bij een THP-account.';
   if (/rate|too many|seconds/i.test(msg)) return 'Even wachten en daarna opnieuw proberen.';
-  if (/expired|invalid/i.test(msg)) return kind === 'password' ? 'Onjuist e-mailadres of wachtwoord.' : 'Code ongeldig of verlopen.';
+  if (/expired|invalid/i.test(msg)) return 'Onjuist e-mailadres of wachtwoord.';
   return fallback || 'Inloggen mislukt.';
 }
 
@@ -147,16 +147,6 @@ export async function initSync() {
     user = null;
     setStatus('lokaal');
     return getSyncState();
-  }
-  const qs = new URLSearchParams(location.search);
-  if (qs.get('token_hash')) {
-    const verified = await sb.auth.verifyOtp({ token_hash: qs.get('token_hash'), type: qs.get('type') || 'email' });
-    if (!verified.error) {
-      qs.delete('token_hash');
-      qs.delete('type');
-      const next = location.pathname + (qs.toString() ? '?' + qs.toString() : '') + location.hash;
-      history.replaceState({}, '', next);
-    }
   }
   bindSharedAuthSync();
   const { data } = await sb.auth.getSession();
@@ -176,28 +166,7 @@ export async function signInWithPassword(email, password) {
   const sb = getClient();
   if (!sb) throw new Error('THP Cloud is niet geconfigureerd.');
   const { data, error } = await sb.auth.signInWithPassword({ email, password });
-  if (error) throw new Error(authMessage(error, 'Onjuist e-mailadres of wachtwoord.', 'password'));
-  user = data.user;
-  setStatus('cloud');
-  return data;
-}
-
-export async function sendLoginLink(email) {
-  const sb = getClient();
-  if (!sb) throw new Error('THP Cloud is niet geconfigureerd.');
-  const redirect = location.origin + location.pathname;
-  const { error } = await sb.auth.signInWithOtp({
-    email,
-    options: { shouldCreateUser: false, emailRedirectTo: redirect }
-  });
-  if (error) throw new Error(authMessage(error, 'Kon geen inloglink versturen.'));
-}
-
-export async function verifyLoginCode(email, token) {
-  const sb = getClient();
-  if (!sb) throw new Error('THP Cloud is niet geconfigureerd.');
-  const { data, error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
-  if (error) throw new Error(authMessage(error, 'Inloggen mislukt.'));
+  if (error) throw new Error(authMessage(error, 'Onjuist e-mailadres of wachtwoord.'));
   user = data.user;
   setStatus('cloud');
   return data;
