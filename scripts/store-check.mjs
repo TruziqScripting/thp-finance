@@ -434,6 +434,60 @@ checks.push(
   ['suggested split amount uses month income', suggestedSplitAmount(featureSeed, '2026-12') === decTotals.income]
 );
 
+const forecastToday = new Date('2026-12-20');
+const forecastSeed = seedState();
+const actual2026 = yearTrend(forecastSeed, 2026, { today: forecastToday, includeForecast: false });
+const forecast2026 = yearTrend(forecastSeed, 2026, { today: forecastToday, includeForecast: true });
+const actualDec = actual2026.months.find((m) => m.month === '2026-12');
+const forecastDec = forecast2026.months.find((m) => m.month === '2026-12');
+const actualNov = actual2026.months.find((m) => m.month === '2026-11');
+const forecastNov = forecast2026.months.find((m) => m.month === '2026-11');
+const decForecastLive = monthForecast(forecastSeed, '2026-12', forecastToday);
+const bookedForecastSeed = seedState();
+const bookedZorgTrend = bookedForecastSeed.recurring.find((r) => r.name === 'Zorgverzekering');
+bookRecurringThisMonth(bookedForecastSeed, bookedZorgTrend, '2026-12');
+const bookedForecastDec = yearTrend(bookedForecastSeed, 2026, { today: forecastToday, includeForecast: true }).months.find((m) => m.month === '2026-12');
+const bookedActualDec = yearTrend(bookedForecastSeed, 2026, { today: forecastToday, includeForecast: false }).months.find((m) => m.month === '2026-12');
+const novToday = new Date('2026-11-15');
+const sameYearFuture = yearTrend(seedState(), 2026, { today: novToday, includeForecast: true });
+const sameYearActual = yearTrend(seedState(), 2026, { today: novToday, includeForecast: false });
+const decAsFuture = sameYearFuture.months.find((m) => m.month === '2026-12');
+const decAsFutureActual = sameYearActual.months.find((m) => m.month === '2026-12');
+const forecast2027 = yearTrend(seedState(), 2027, { today: forecastToday, includeForecast: true });
+const actual2027 = yearTrend(seedState(), 2027, { today: forecastToday, includeForecast: false });
+const jan2027 = forecast2027.months.find((m) => m.month === '2027-01');
+const mar2027 = forecast2027.months.find((m) => m.month === '2027-03');
+const apr2027 = forecast2027.months.find((m) => m.month === '2027-04');
+const feb2027 = forecast2027.months.find((m) => m.month === '2027-02');
+const monthlyOut2027 = 1150 + 49 + 12.99 + 2.99 + 17.99 + 148.5;
+const bookedJanSeed = seedState();
+const janSalaryCat = bookedJanSeed.categories.find((c) => c.name === 'Salaris' && c.kind === 'inkomst');
+saveTransaction(bookedJanSeed, {
+  type: 'inkomst', amount: 3250, categoryId: janSalaryCat.id, category: 'Salaris',
+  description: 'Salaris', date: '2027-01-01', recurrence: 'eenmalig', note: '',
+  scope: 'prive', btwRate: 0, accountId: null,
+  recurringId: bookedJanSeed.recurring.find((r) => r.name === 'Salaris').id
+});
+const janAfterBook = yearTrend(bookedJanSeed, 2027, { today: forecastToday, includeForecast: true }).months.find((m) => m.month === '2027-01');
+
+checks.push(
+  ['year trend actual mode stays without forecast', actual2026.includeForecast === false && actualDec.projectedIncome === 0 && actualDec.projectedExpense === 0 && actualDec.isForecast === false],
+  ['year trend forecast december adds unbooked insurance once', forecastDec.actualExpense === actualDec.expense && Math.abs(forecastDec.projectedExpense - 148.5) < 0.001 && Math.abs(forecastDec.expense - (actualDec.expense + 148.5)) < 0.001],
+  ['year trend forecast december matches month forecast totals', Math.abs(forecastDec.income - (decForecastLive.totals.income + decForecastLive.upIn)) < 0.001 && Math.abs(forecastDec.expense - (decForecastLive.totals.expense + decForecastLive.upOut)) < 0.001],
+  ['year trend forecast december is partial', forecastDec.isForecast === true && forecastDec.forecastPartial === true && forecastDec.hasData === true],
+  ['year trend past november stays actual without projection', forecastNov.income === actualNov.income && forecastNov.expense === actualNov.expense && forecastNov.projectedIncome === 0 && forecastNov.projectedExpense === 0 && forecastNov.isForecast === false],
+  ['year trend booking insurance removes december projection', bookedForecastDec.projectedExpense === 0 && bookedForecastDec.expense === bookedActualDec.expense && bookedForecastDec.forecastPartial === false],
+  ['year trend future december in same year uses stored plus planned posts', decAsFuture.actualIncome === decAsFutureActual.income && decAsFuture.projectedExpense >= 148.5 && decAsFuture.isForecast === true && decAsFuture.income >= decAsFutureActual.income],
+  ['year trend actual 2027 stays empty without stored rows', actual2027.months.every((m) => m.income === 0 && m.expense === 0 && m.rows === 0)],
+  ['year trend 2027 january forecasts salary rent and monthly posts', jan2027.projectedIncome === 3250 && Math.abs(jan2027.projectedExpense - (monthlyOut2027 + 45)) < 0.001 && jan2027.isForecast === true],
+  ['year trend 2027 march includes yearly domain hosting', Math.abs(mar2027.projectedExpense - (monthlyOut2027 + 96)) < 0.001],
+  ['year trend 2027 april includes quarterly insurance', Math.abs(apr2027.projectedExpense - (monthlyOut2027 + 45)) < 0.001],
+  ['year trend 2027 february skips quarterly and yearly posts', Math.abs(feb2027.projectedExpense - monthlyOut2027) < 0.001 && feb2027.projectedIncome === 3250],
+  ['year trend 2027 booked salary is not double counted', janAfterBook.actualIncome === 3250 && janAfterBook.projectedIncome === 0 && janAfterBook.income === 3250],
+  ['year trend forecast kpis follow projected months', forecast2027.totalIncome === forecast2027.months.reduce((s, m) => s + m.income, 0) && forecast2027.activeMonths === 12 && Number.isFinite(forecast2027.avgPerMonth) && forecast2027.savingsRate === forecast2027.avgSaveRate],
+  ['year trend keeps date argument compatible', yearTrend(forecastSeed, 2026, forecastToday).net === actual2026.net]
+);
+
 let failed = 0;
 for (const [name, ok] of checks) {
   console.log((ok ? 'ok' : 'FAIL') + '  ' + name);

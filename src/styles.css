@@ -350,20 +350,37 @@ button.break-row:first-child{border-top:0}
 .cal-dots i{width:5px;height:5px;border-radius:50%;background:var(--text);opacity:.85}
 .cal-dots i.in{opacity:.45}
 .cal-day.on .cal-dots i{background:var(--bg)}
+.trend-mode{margin:0 0 12px}
+.trend-avg-hint{margin:-2px 4px 12px;font-size:12.5px;line-height:1.4;color:var(--mute)}
 .trend-card{padding:12px 8px 8px;margin-bottom:10px;overflow:hidden}
 .trend-legend{display:flex;flex-wrap:wrap;gap:12px;padding:0 8px 8px;font-size:12px;font-weight:650;color:var(--mute)}
 .trend-legend i{display:inline-block;width:8px;height:8px;border-radius:99px;margin-right:6px;vertical-align:middle}
 .trend-legend i.in{background:var(--text)}
 .trend-legend i.out{background:var(--mute)}
 .trend-legend i.net{background:transparent;border:1.5px solid var(--text);width:7px;height:7px}
+.trend-legend i.forecast{background:transparent;border:1.5px dashed var(--text);width:8px;height:8px;border-radius:2px;opacity:.7}
+.trend-forecast-note{margin:4px 8px 6px;font-size:12px;line-height:1.4;color:var(--mute)}
 .trend-chart{display:block;width:100%;height:auto;max-width:100%}
 .trend-chart .trend-in{fill:var(--text)}
 .trend-chart .trend-out{fill:var(--mute)}
 .trend-chart .trend-net{fill:var(--bg);stroke:var(--text);stroke-width:1.4}
 .trend-chart .trend-line{stroke:var(--text);stroke-width:1.4;opacity:.7}
+.trend-chart .trend-line--forecast{stroke-dasharray:4 3;opacity:.55}
 .trend-chart .trend-axis{stroke:var(--line-strong);stroke-width:1}
 .trend-chart .trend-lab{fill:var(--mute);font-size:9px;font-family:var(--body);font-weight:650}
+.trend-chart .trend-col.is-forecast .trend-in{fill:var(--text);opacity:.38}
+.trend-chart .trend-col.is-forecast .trend-out{fill:var(--mute);opacity:.42}
+.trend-chart .trend-col.is-forecast .trend-in,
+.trend-chart .trend-col.is-forecast .trend-out{stroke:var(--text);stroke-width:.8;stroke-dasharray:2 1.5}
+.trend-chart .trend-col.is-partial .trend-in{opacity:.72}
+.trend-chart .trend-col.is-partial .trend-out{opacity:.7}
+.trend-chart .trend-col.is-forecast .trend-net,
+.trend-chart .trend-col.is-partial .trend-net{stroke-dasharray:2 1.4}
 .trend-col{cursor:pointer}
+.trend-month-name{display:flex;align-items:center;gap:6px;min-width:0;white-space:normal}
+.trend-month-name span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trend-pill{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;border:1px solid var(--line-strong);background:transparent;color:var(--mute2);font-size:10.5px;font-weight:650;letter-spacing:.01em;flex:none}
+.trend-row .li-tx b{white-space:normal}
 .split-pots{display:flex;flex-direction:column;gap:10px}
 .split-pot{padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--bg);min-width:0}
 .split-pot__top{display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin-bottom:8px}

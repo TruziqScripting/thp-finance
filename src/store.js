@@ -1457,7 +1457,51 @@ function storedMonthTotals(state, month) {
   return totalsFromRows(storedInBounds(scopedState(state).transactions, start, end).map((tx) => decorateOccurrence(tx, tx.date)));
 }
 
-export function yearTrend(state, year, today = new Date()) {
+function resolveYearTrendOptions(options) {
+  if (options instanceof Date) return { today: options, includeForecast: false };
+  if (options && typeof options === 'object') {
+    return {
+      today: options.today instanceof Date ? options.today : new Date(),
+      includeForecast: options.includeForecast === true
+    };
+  }
+  return { today: new Date(), includeForecast: false };
+}
+
+function recurringStoredInMonth(state, rec, month) {
+  return !!bookedRecurringTransaction(state, rec, month);
+}
+
+function projectedRecurringRows(state, month, today, remainingOnly) {
+  if (remainingOnly) {
+    return upcomingRecurring(state, month, today).filter((rec) => rec.active !== false && !recurringBookedInMonth(state, rec, month));
+  }
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const { start, end } = periodBounds(month, startDay);
+  const rows = [];
+  for (const rec of scopedState(state).recurring) {
+    if (!rec || rec.active === false) continue;
+    if (recurringStoredInMonth(state, rec, month)) continue;
+    for (const date of recurringDatesInRange(rec, start, end)) {
+      rows.push({ ...rec, occurrenceDate: date });
+    }
+  }
+  return rows;
+}
+
+function sumProjectedRecurring(rows) {
+  let income = 0;
+  let expense = 0;
+  for (const rec of rows || []) {
+    const amount = normalizeTxAmount(rec.amount);
+    if (normalizeTxType(rec.type) === 'inkomst') income += amount;
+    else expense += amount;
+  }
+  return { income: roundMoney(income), expense: roundMoney(expense) };
+}
+
+export function yearTrend(state, year, options = {}) {
+  const { today, includeForecast } = resolveYearTrendOptions(options);
   const y = Number(year) || Number(String(state.month || monthKey()).slice(0, 4));
   const current = monthKey(today);
   const months = [];
@@ -1465,10 +1509,25 @@ export function yearTrend(state, year, today = new Date()) {
   let totalOut = 0;
   for (let m = 1; m <= 12; m++) {
     const key = y + '-' + String(m).padStart(2, '0');
-    const totals = key > current ? storedMonthTotals(state, key) : monthTotals(state, key);
-    const income = totals.income;
-    const expense = totals.expense;
-    const net = totals.net;
+    const future = key > current;
+    const past = key < current;
+    const totals = future ? storedMonthTotals(state, key) : monthTotals(state, key);
+    const actualIncome = totals.income;
+    const actualExpense = totals.expense;
+    let projectedIncome = 0;
+    let projectedExpense = 0;
+    let projectedCount = 0;
+    if (includeForecast && !past) {
+      const projected = sumProjectedRecurring(projectedRecurringRows(state, key, today, key === current));
+      projectedIncome = projected.income;
+      projectedExpense = projected.expense;
+      projectedCount = (projectedIncome || projectedExpense) ? 1 : 0;
+    }
+    const income = roundMoney(actualIncome + projectedIncome);
+    const expense = roundMoney(actualExpense + projectedExpense);
+    const net = roundMoney(income - expense);
+    const saveRate = income ? Math.round((net / income) * 100) : 0;
+    const hasProjected = projectedIncome > 0 || projectedExpense > 0;
     totalIn += income;
     totalOut += expense;
     months.push({
@@ -1477,23 +1536,35 @@ export function yearTrend(state, year, today = new Date()) {
       income,
       expense,
       net,
-      saveRate: income ? Math.round((net / income) * 100) : 0,
-      rows: totals.rows.length
+      saveRate,
+      savingsRate: saveRate,
+      actualIncome,
+      actualExpense,
+      projectedIncome,
+      projectedExpense,
+      isForecast: includeForecast && (hasProjected || future),
+      forecastPartial: includeForecast && key === current && hasProjected,
+      hasData: totals.rows.length > 0 || actualIncome > 0 || actualExpense > 0 || hasProjected,
+      rows: totals.rows.length + projectedCount
     });
   }
   totalIn = roundMoney(totalIn);
   totalOut = roundMoney(totalOut);
   const net = roundMoney(totalIn - totalOut);
-  const active = months.filter((row) => row.rows > 0 || row.income || row.expense);
+  const active = months.filter((row) => row.hasData);
   const avgSaveRate = totalIn ? Math.round((net / totalIn) * 100) : 0;
   const avgPerMonth = roundMoney(net / (active.length || 12));
   return {
     year: y,
+    includeForecast,
     months,
     totalIn,
     totalOut,
+    totalIncome: totalIn,
+    totalExpense: totalOut,
     net,
     avgSaveRate,
+    savingsRate: avgSaveRate,
     avgPerMonth,
     activeMonths: active.length
   };

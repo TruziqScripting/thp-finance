@@ -4,7 +4,7 @@ Persoonlijke financiën, in dezelfde compacte THP-stijl als **THP Members**.
 
 - Vanilla JS + Vite, PWA (`manifest.webmanifest`)
 - Clash Display + Urbanist, strikt monochroom, licht/donker
-- Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Vermogen en Trends zitten onder Overzicht
+- Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Vermogen en Trends zitten onder Overzicht; Trends schakelt tussen echte cijfers en prognose
 - Vaste lasten, vermogen, maandprognose, vrij besteedbaar bedrag en afschrijfkalender
 - Inkomen verdelen over doelen en spaarrekening (potjes), met bewaarde preset in lokale instellingen
 - Budgetten met maandlimiet of **zonder maandlimiet** (tracking zonder plafond)

@@ -44,6 +44,7 @@ let route = 'overzicht';
 let overviewTab = 'overzicht';
 let budgetTab = 'budget';
 let trendYear = Number(String(state.month || '').slice(0, 4)) || new Date().getFullYear();
+let trendsMode = 'actual';
 let calDay = '';
 let txQuery = '';
 let txType = 'alles';
@@ -273,6 +274,24 @@ function viewOverview() {
   `;
 }
 
+function trendModeBar(active) {
+  return `<div class="seg trend-mode" role="tablist" aria-label="Trendsmodus">
+    <button type="button" role="tab" aria-selected="${active === 'actual'}" class="${active === 'actual' ? 'on' : ''}" data-trends-mode="actual">Echt</button>
+    <button type="button" role="tab" aria-selected="${active === 'forecast'}" class="${active === 'forecast' ? 'on' : ''}" data-trends-mode="forecast">Prognose</button>
+  </div>`;
+}
+
+function trendNetPoints(trend, padL, slot, zeroY, innerH, max, keep) {
+  const pts = [];
+  trend.months.forEach((m, i) => {
+    if (keep && !keep(m, i)) return;
+    const x = padL + i * slot + slot / 2;
+    const y = zeroY - (Math.max(m.net, 0) / max) * innerH;
+    pts.push(x + ',' + y);
+  });
+  return pts.join(' ');
+}
+
 function trendChart(trend) {
   const w = 360;
   const h = 188;
@@ -291,7 +310,8 @@ function trendChart(trend) {
     const inH = (m.income / max) * innerH;
     const outH = (m.expense / max) * innerH;
     const netY = zeroY - (Math.max(0, m.net) / max) * innerH;
-    return `<g class="trend-col" data-trend-month="${esc(m.month)}" role="button" tabindex="0">
+    const forecastClass = m.isForecast ? (m.forecastPartial ? ' is-partial' : ' is-forecast') : '';
+    return `<g class="trend-col${forecastClass}" data-trend-month="${esc(m.month)}" role="button" tabindex="0">
       <rect class="trend-hit" x="${x}" y="${padT}" width="${slot}" height="${innerH + padB}" fill="transparent"></rect>
       <rect class="trend-in" x="${x + slot * 0.16}" y="${zeroY - inH}" width="${barW}" height="${Math.max(inH, m.income ? 1.5 : 0)}" rx="2"></rect>
       <rect class="trend-out" x="${x + slot * 0.52}" y="${zeroY - outH}" width="${barW}" height="${Math.max(outH, m.expense ? 1.5 : 0)}" rx="2"></rect>
@@ -299,30 +319,41 @@ function trendChart(trend) {
       <text class="trend-lab" x="${x + slot / 2}" y="${h - 8}" text-anchor="middle">${esc(m.label)}</text>
     </g>`;
   }).join('');
-  const netPts = trend.months.map((m, i) => {
-    const x = padL + i * slot + slot / 2;
-    const y = zeroY - (Math.max(m.net, 0) / max) * innerH;
-    return x + ',' + y;
-  }).join(' ');
+  const actualPts = trendNetPoints(trend, padL, slot, zeroY, innerH, max, (m) => !m.isForecast);
+  const forecastPts = trendNetPoints(trend, padL, slot, zeroY, innerH, max, (m, i) => m.isForecast || (i < 11 && trend.months[i + 1] && trend.months[i + 1].isForecast));
   return `<svg class="trend-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Inkomsten en uitgaven per maand in ${trend.year}">
     <line class="trend-axis" x1="${padL}" y1="${zeroY}" x2="${w - padR}" y2="${zeroY}"></line>
-    <polyline class="trend-line" fill="none" points="${netPts}"></polyline>
+    ${actualPts ? `<polyline class="trend-line" fill="none" points="${actualPts}"></polyline>` : ''}
+    ${forecastPts ? `<polyline class="trend-line trend-line--forecast" fill="none" points="${forecastPts}"></polyline>` : ''}
     ${bars}
   </svg>`;
 }
 
 function viewTrends() {
   const year = trendYear || Number(String(state.month).slice(0, 4));
-  const trend = yearTrend(state, year);
+  const forecast = trendsMode === 'forecast';
+  const trend = yearTrend(state, year, { includeForecast: forecast });
+  const currentYear = new Date().getFullYear();
+  const futureYear = year > currentYear;
+  const heroEyebrow = forecast ? 'Verwacht netto' : 'Netto gespaard';
+  const heroContext = forecast
+    ? (futureYear
+      ? year + ' · prognose o.b.v. vaste inkomsten en uitgaven'
+      : year + ' · echte transacties + aankomende vaste posten')
+    : year + ' · echte transacties, zonder toekomstprojectie';
+  const avgHint = forecast
+    ? 'Gemiddelde per maand met echte of verwachte bedragen.'
+    : 'Gemiddelde per maand met echte transacties.';
   return `
     <p class="eyebrow">Jaaroverzicht</p>
     <div class="hub-head"><div><h1 class="h1">Trends</h1></div></div>
     ${overviewSeg('trends')}
     ${yearBar(year)}
+    ${trendModeBar(trendsMode)}
     ${kpiHero({
-      eyebrow: 'Netto gespaard',
+      eyebrow: heroEyebrow,
       amount: esc(euro(trend.net)),
-      context: year + ' · echte transacties, zonder toekomstprojectie',
+      context: heroContext,
       gridClass: 'kpi-hero__grid--4',
       cells: [
         { label: 'Totaal in', value: esc(euro(trend.totalIn)) },
@@ -331,15 +362,27 @@ function viewTrends() {
         { label: 'Gem. / maand', value: esc(euro(trend.avgPerMonth)) }
       ]
     })}
+    <p class="trend-avg-hint">${esc(avgHint)}</p>
     <div class="card trend-card">
-      <div class="trend-legend"><span><i class="in"></i>Inkomsten</span><span><i class="out"></i>Uitgaven</span><span><i class="net"></i>Netto</span></div>
+      <div class="trend-legend">
+        <span><i class="in"></i>Inkomsten</span>
+        <span><i class="out"></i>Uitgaven</span>
+        <span><i class="net"></i>Netto</span>
+        ${forecast ? '<span><i class="forecast"></i>Prognose</span>' : ''}
+      </div>
       ${trendChart(trend)}
+      ${forecast ? '<p class="trend-forecast-note">Lichtere balken en de stippellijn zijn prognose: echte boekingen plus nog niet geboekte vaste posten.</p>' : ''}
     </div>
     <p class="sec">Per maand</p>
-    <div class="list">${trend.months.map((m) => `<button class="li trend-row" type="button" data-trend-month="${esc(m.month)}">
-      <span class="li-tx"><b>${esc(monthLabel(m.month))}</b><small>In ${esc(euro(m.income))} · uit ${esc(euro(m.expense))} · ${m.saveRate}%</small></span>
+    <div class="list">${trend.months.map((m) => {
+      const pill = forecast && m.isForecast
+        ? `<span class="trend-pill">${m.forecastPartial ? 'Deels prognose' : 'Prognose'}</span>`
+        : '';
+      return `<button class="li trend-row" type="button" data-trend-month="${esc(m.month)}">
+      <span class="li-tx"><b class="trend-month-name"><span>${esc(monthLabel(m.month))}</span>${pill}</b><small>In ${esc(euro(m.income))} · uit ${esc(euro(m.expense))} · ${m.saveRate}%</small></span>
       <span class="li-meta">${esc(euro(m.net))}</span>${hitChev()}
-    </button>`).join('')}</div>
+    </button>`;
+    }).join('')}</div>
   `;
 }
 
@@ -1456,6 +1499,11 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.month) { calDay = ''; setMonth(shiftMonth(state.month, Number(t.dataset.month))); return; }
   if (t.dataset.trendYear) {
     trendYear = (trendYear || Number(String(state.month).slice(0, 4))) + Number(t.dataset.trendYear);
+    render();
+    return;
+  }
+  if (t.dataset.trendsMode) {
+    trendsMode = t.dataset.trendsMode === 'forecast' ? 'forecast' : 'actual';
     render();
     return;
   }
