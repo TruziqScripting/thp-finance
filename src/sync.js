@@ -4,11 +4,15 @@ import {
   applyBudgets, defaultCategories, loadCloudConfig, localHasFinanceData, normalize, syncBudgetRows
 } from './store.js';
 
+const AUTH_STORAGE_KEY = 'thpm-auth';
+
 let client = null;
 let status = 'lokaal';
 let lastError = '';
 let user = null;
 let pendingUpload = false;
+let sharedAuthBound = false;
+let applyingSharedAuth = false;
 const listeners = new Set();
 
 function emit() {
@@ -50,12 +54,79 @@ export function getClient() {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
-        storageKey: 'thp-finance-auth'
+        storageKey: AUTH_STORAGE_KEY
       }
     });
     client.__url = cfg.supabaseUrl;
+    bindSharedAuthSync();
   }
   return client;
+}
+
+function parseSharedSession(raw) {
+  if (!raw) return null;
+  try {
+    const session = JSON.parse(raw);
+    if (session && session.access_token && session.refresh_token) return session;
+  } catch {}
+  return null;
+}
+
+async function syncFromSharedStorage(raw) {
+  const sb = getClient();
+  if (!sb || applyingSharedAuth) return;
+  applyingSharedAuth = true;
+  try {
+    if (raw && !parseSharedSession(raw)) return;
+    const shared = parseSharedSession(raw);
+    if (!shared) {
+      try { await sb.auth.signOut({ scope: 'local' }); } catch {}
+      user = null;
+      pendingUpload = false;
+      setStatus('lokaal');
+      return;
+    }
+    const { data } = await sb.auth.getSession();
+    const current = data.session;
+    if (current && current.access_token === shared.access_token && current.refresh_token === shared.refresh_token) {
+      user = current.user || shared.user || null;
+      if (user && status === 'lokaal') setStatus('cloud');
+      else emit();
+      return;
+    }
+    const applied = await sb.auth.setSession({
+      access_token: shared.access_token,
+      refresh_token: shared.refresh_token
+    });
+    if (applied.error) {
+      const again = await sb.auth.getSession();
+      user = again.data.session ? again.data.session.user : null;
+      if (!user) {
+        pendingUpload = false;
+        setStatus('lokaal');
+      } else emit();
+      return;
+    }
+    user = applied.data.session ? applied.data.session.user : null;
+    if (!user) {
+      pendingUpload = false;
+      setStatus('lokaal');
+    } else if (status !== 'bezig') setStatus('cloud');
+    else emit();
+  } finally {
+    applyingSharedAuth = false;
+  }
+}
+
+function bindSharedAuthSync() {
+  if (sharedAuthBound || typeof window === 'undefined') return;
+  sharedAuthBound = true;
+  window.addEventListener('storage', (event) => {
+    if (event.storageArea && event.storageArea !== localStorage) return;
+    if (event.key !== AUTH_STORAGE_KEY && event.key !== null) return;
+    const raw = event.key === null ? localStorage.getItem(AUTH_STORAGE_KEY) : event.newValue;
+    syncFromSharedStorage(raw);
+  });
 }
 
 function authMessage(error, fallback) {
@@ -83,6 +154,7 @@ export async function initSync() {
       history.replaceState({}, '', next);
     }
   }
+  bindSharedAuthSync();
   const { data } = await sb.auth.getSession();
   user = data.session ? data.session.user : null;
   sb.auth.onAuthStateChange((_evt, session) => {
