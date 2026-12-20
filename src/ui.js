@@ -64,13 +64,43 @@ export const ui = {
   toast
 };
 
+let sheetScrollY = 0;
+let sheetLocked = false;
+let sheetCloseTimer = 0;
+
+function lockSheetScroll() {
+  if (sheetLocked) return;
+  sheetLocked = true;
+  sheetScrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+  document.documentElement.classList.add('sheet-open');
+  document.body.classList.add('sheet-open');
+  document.body.style.top = '-' + sheetScrollY + 'px';
+}
+
+function unlockSheetScroll() {
+  if (!sheetLocked && !document.documentElement.classList.contains('sheet-open')) return;
+  sheetLocked = false;
+  document.documentElement.classList.remove('sheet-open');
+  document.body.classList.remove('sheet-open');
+  document.body.style.top = '';
+  window.scrollTo(0, sheetScrollY);
+}
+
+function preventSheetWrapScroll(e) {
+  if (!e.target.closest || !e.target.closest('.sheet')) e.preventDefault();
+}
+
 export function openSheet(html) {
-  closeSheet();
+  clearTimeout(sheetCloseTimer);
+  const prev = document.getElementById('sheetWrap');
+  if (prev) prev.remove();
+  lockSheetScroll();
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
   wrap.id = 'sheetWrap';
   wrap.innerHTML = '<div class="sheet" role="dialog" aria-modal="true">' + html + '</div>';
   wrap.addEventListener('click', (e) => { if (e.target === wrap) closeSheet(); });
+  wrap.addEventListener('touchmove', preventSheetWrapScroll, { passive: false });
   document.body.appendChild(wrap);
   requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('open')));
   const first = wrap.querySelector('input,select,textarea,button');
@@ -80,7 +110,14 @@ export function openSheet(html) {
 
 export function closeSheet() {
   const wrap = document.getElementById('sheetWrap');
-  if (!wrap) return;
+  if (!wrap) {
+    unlockSheetScroll();
+    return;
+  }
   wrap.classList.remove('open');
-  setTimeout(() => wrap.remove(), 280);
+  clearTimeout(sheetCloseTimer);
+  sheetCloseTimer = setTimeout(() => {
+    if (wrap.isConnected) wrap.remove();
+    if (!document.getElementById('sheetWrap')) unlockSheetScroll();
+  }, 280);
 }
