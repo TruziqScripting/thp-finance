@@ -217,6 +217,50 @@ export function applyBudgets(categories, budgets) {
   return next;
 }
 
+function expenseKind(item) {
+  return normalizeTxType(item && item.type) === 'inkomst' ? 'inkomst' : 'uitgave';
+}
+
+function hasExpenseUsage(txs, recs) {
+  return (txs || []).some((t) => expenseKind(t) === 'uitgave')
+    || (recs || []).some((r) => expenseKind(r) === 'uitgave');
+}
+
+export function rebuildCategories(txs, recs, budgets) {
+  const txList = Array.isArray(txs) ? txs : [];
+  const recList = Array.isArray(recs) ? recs : [];
+  const budgetList = Array.isArray(budgets) ? budgets : [];
+  const cats = defaultCategories().filter((c) => c.kind === 'inkomst');
+  if (!budgetList.length && !hasExpenseUsage(txList, recList)) {
+    cats.push(...defaultCategories().filter((c) => c.kind === 'uitgave'));
+  }
+  const add = (name, kind, scope) => {
+    const label = String(name || '').trim();
+    if (!label) return;
+    if (!cats.some((c) => c.name === label && c.kind === kind)) {
+      cats.push({ id: uid(), name: label, kind, budget: 0, monthlyLimit: 0, scope: scope || PERSONAL_SCOPE });
+    }
+  };
+  for (const t of txList) add(t.category, expenseKind(t), t.scope);
+  for (const r of recList) add(r.category, expenseKind(r), r.scope);
+  for (const b of budgetList) add(b.category, 'uitgave', b.scope);
+  return applyBudgets(cats, budgetList);
+}
+
+export function removeCategory(state, id) {
+  if (!state) return null;
+  const cat = (state.categories || []).find((c) => c.id === id);
+  if (!cat) return null;
+  state.categories = state.categories.filter((c) => c.id !== id);
+  if (cat.kind === 'uitgave') {
+    state.budgets = (state.budgets || []).filter((b) => !(
+      b.category === cat.name && (b.scope || PERSONAL_SCOPE) === (cat.scope || PERSONAL_SCOPE)
+    ));
+  }
+  syncBudgetRows(state);
+  return cat;
+}
+
 export function syncBudgetRows(state) {
   const rows = [];
   for (const c of state.categories.filter((x) => x.kind === 'uitgave')) {
@@ -345,15 +389,28 @@ function ensureUuid(id) {
 }
 
 export function normalize(data) {
+  const incoming = data && typeof data === 'object' ? data : {};
   const base = emptyState();
-  const next = { ...base, ...(data || {}) };
+  const next = { ...base, ...incoming };
+  const hasStoredCategories = Array.isArray(incoming.categories);
+  const hasStoredBudgets = Array.isArray(incoming.budgets);
   const idMap = new Map();
   const remap = (id) => {
     if (!id) return id;
     if (!idMap.has(id)) idMap.set(id, ensureUuid(id));
     return idMap.get(id);
   };
-  next.categories = Array.isArray(next.categories) && next.categories.length ? next.categories : defaultCategories();
+  if (hasStoredCategories && incoming.categories.length) {
+    next.categories = incoming.categories;
+  } else if (hasStoredCategories || hasStoredBudgets) {
+    next.categories = rebuildCategories(
+      Array.isArray(incoming.transactions) ? incoming.transactions : [],
+      Array.isArray(incoming.recurring) ? incoming.recurring : [],
+      hasStoredBudgets ? incoming.budgets : []
+    );
+  } else {
+    next.categories = defaultCategories();
+  }
   next.categories = next.categories.map((c) => {
     const kind = c.kind === 'inkomst' ? 'inkomst' : (c.kind || 'uitgave');
     const raw = c.monthlyLimit !== undefined ? c.monthlyLimit
@@ -403,7 +460,10 @@ export function normalize(data) {
       accountId: r.accountId ? remap(r.accountId) : null
     };
   });
-  next.budgets = (Array.isArray(next.budgets) ? next.budgets : []).map((b) => {
+  const budgetSource = hasStoredBudgets
+    ? incoming.budgets
+    : (hasStoredCategories ? [] : (Array.isArray(next.budgets) ? next.budgets : []));
+  next.budgets = budgetSource.map((b) => {
     const limit = parseMonthlyLimit(
       b.monthly_limit !== undefined ? b.monthly_limit : (b.monthlyLimit !== undefined ? b.monthlyLimit : b.budget),
       0
@@ -418,7 +478,7 @@ export function normalize(data) {
   }).filter((b) => b.category);
   if (next.budgets.length) next.categories = applyBudgets(next.categories, next.budgets);
   else next.budgets = budgetsFromCategories(next.categories).map((b) => {
-    const prev = (Array.isArray(data && data.budgets) ? data.budgets : []).find((x) => x.category === b.category && (x.scope || 'prive') === b.scope);
+    const prev = (Array.isArray(incoming.budgets) ? incoming.budgets : []).find((x) => x.category === b.category && (x.scope || 'prive') === b.scope);
     return prev && isUuid(prev.id) ? { ...b, id: prev.id } : b;
   });
   next.goals = (Array.isArray(next.goals) ? next.goals : []).map((g) => ({ ...g, id: remap(g.id), scope: inferScope(g), category: String(g.category || '').trim(), target: Number(g.target ?? g.target_amount) || 0, current: Number(g.current ?? g.current_amount) || 0, deadline: g.deadline || g.target_date || '' }));

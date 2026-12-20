@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { isUuid } from './format.js';
 import {
-  applyBudgets, defaultCategories, loadCloudConfig, localHasFinanceData, normalize, normalizeRecurrence, parseMonthlyLimit, syncBudgetRows
+  loadCloudConfig, localHasFinanceData, normalize, normalizeRecurrence, parseMonthlyLimit, rebuildCategories, syncBudgetRows
 } from './store.js';
 
 const AUTH_STORAGE_KEY = 'thpm-auth';
@@ -293,20 +293,6 @@ export async function pushState(state) {
     setStatus('fout', e.message || 'Synchroniseren mislukt');
   }
   return getSyncState();
-}
-
-function rebuildCategories(txs, recs, budgets) {
-  const cats = defaultCategories();
-  const add = (name, kind, scope) => {
-    if (!name) return;
-    if (!cats.some((c) => c.name === name && c.kind === kind)) {
-      cats.push({ id: crypto.randomUUID(), name, kind, budget: 0, monthlyLimit: 0, scope: scope || 'prive' });
-    }
-  };
-  for (const t of txs) add(t.category, t.type === 'inkomst' ? 'inkomst' : 'uitgave', t.scope);
-  for (const r of recs) add(r.category, r.type === 'inkomst' ? 'inkomst' : 'uitgave', r.scope);
-  for (const b of budgets) add(b.category, 'uitgave', b.scope);
-  return applyBudgets(cats, budgets);
 }
 
 export async function pullState(localState) {
