@@ -1,4 +1,4 @@
-import { isUuid, isoDate, monthKey, parseISO, uid } from './format.js';
+import { isUuid, isoDate, monthKey, parseISO, shiftMonth, uid } from './format.js';
 
 export const STORE_KEY = 'thp-finance-v1';
 export const CONFIG_KEY = 'thp-finance-cloud';
@@ -13,7 +13,7 @@ export const RECUR = [
 export const SCOPES = [
   { id: 'alles', label: 'Alles' },
   { id: 'prive', label: 'Privé' },
-  { id: 'zakelijk', label: 'Zakelijk' }
+  { id: 'zakelijk', label: 'Zakelijk THP' }
 ];
 
 export const ACCOUNT_TYPES = [
@@ -65,7 +65,10 @@ export function defaultAccounts() {
 }
 
 export function defaultSettings() {
-  return { taxReservePct: 35, defaultVatRate: 21, amountsIncludeBtw: true, theme: 'system', currency: 'EUR' };
+  return {
+    taxReservePct: 35, defaultVatRate: 21, amountsIncludeBtw: true, theme: 'system', currency: 'EUR',
+    syncAccountBalances: true, monthStartDay: 1
+  };
 }
 
 function findCat(categories, name, kind) {
@@ -95,6 +98,7 @@ export function emptyState() {
     budgets: budgetsFromCategories(categories),
     goals: [],
     notes: [],
+    salaries: [],
     updatedAt: Date.now()
   };
 }
@@ -136,8 +140,86 @@ export function syncBudgetRows(state) {
 
 export function localHasFinanceData(state) {
   return !!(state.transactions.length || state.recurring.length || state.goals.length || state.notes.length
+    || (state.salaries || []).length
     || state.accounts.some((a) => Number(a.balance))
     || state.categories.some((c) => Number(c.budget)));
+}
+
+function salaryRow(partial) {
+  const now = Date.now();
+  return {
+    id: uid(),
+    employer: '',
+    scope: 'prive',
+    payMonth: monthKey(),
+    payDate: isoDate(new Date()),
+    grossAmount: 0,
+    netAmount: 0,
+    taxWithheld: 0,
+    holidayAllowance: 0,
+    bonusAmount: 0,
+    hoursWorked: null,
+    hourlyRate: null,
+    transactionId: null,
+    note: '',
+    createdAt: now,
+    updatedAt: now,
+    ...partial
+  };
+}
+
+export function demoSalaries(transactions = []) {
+  const txId = (description) => {
+    const hit = (transactions || []).find((t) => t.description === description);
+    return hit ? hit.id : null;
+  };
+  const pulse = (payMonth, payDate, extra = {}) => salaryRow({
+    employer: 'Atelier Pulse BV',
+    scope: 'prive',
+    payMonth,
+    payDate,
+    grossAmount: 4350,
+    netAmount: 3250,
+    taxWithheld: 1100,
+    hoursWorked: 160,
+    hourlyRate: 27.19,
+    ...extra
+  });
+  return [
+    pulse('2025-11', '2025-11-25', { note: 'Loonstrook november 2025' }),
+    pulse('2025-12', '2025-12-23', { bonusAmount: 500, grossAmount: 4850, netAmount: 3580, taxWithheld: 1270, note: 'Eindejaarsuitkering 2025' }),
+    pulse('2026-01', '2026-01-26'),
+    pulse('2026-02', '2026-02-25'),
+    pulse('2026-03', '2026-03-25'),
+    pulse('2026-04', '2026-04-24'),
+    pulse('2026-05', '2026-05-22', {
+      grossAmount: 7830, netAmount: 5680, taxWithheld: 2150, holidayAllowance: 3480,
+      hoursWorked: 152, hourlyRate: 28.62, note: 'Inclusief uitbetaald vakantiegeld (8%)'
+    }),
+    pulse('2026-06', '2026-06-25'),
+    pulse('2026-07', '2026-07-24'),
+    pulse('2026-08', '2026-08-25'),
+    pulse('2026-09', '2026-09-25'),
+    pulse('2026-10', '2026-10-23'),
+    pulse('2026-11', '2026-11-25', { transactionId: txId('Salaris november'), note: 'Geboekt als inkomst' }),
+    pulse('2026-12', '2026-12-01', {
+      transactionId: txId('Salaris december'),
+      bonusAmount: 0,
+      note: 'Maandelijkse uitbetaling'
+    }),
+    salaryRow({
+      employer: 'THP', scope: 'zakelijk', payMonth: '2026-09', payDate: '2026-09-30',
+      grossAmount: 1450, netAmount: 1450, taxWithheld: 0, note: 'Directievergoeding september'
+    }),
+    salaryRow({
+      employer: 'THP', scope: 'zakelijk', payMonth: '2026-11', payDate: '2026-11-28',
+      grossAmount: 1450, netAmount: 1450, taxWithheld: 0, bonusAmount: 200, note: 'Directievergoeding november + workshopbonus'
+    }),
+    salaryRow({
+      employer: 'THP', scope: 'zakelijk', payMonth: '2026-12', payDate: '2026-12-18',
+      grossAmount: 1450, netAmount: 1450, taxWithheld: 0, note: 'Directievergoeding december'
+    })
+  ];
 }
 
 export function seedState() {
@@ -207,9 +289,10 @@ export function seedState() {
   ];
 
   const budgets = budgetsFromCategories(categories);
+  const salaries = demoSalaries(transactions);
   return {
     version: 2, demo: true, month: '2026-12', scope: 'alles',
-    settings: defaultSettings(), categories, transactions, recurring, accounts, budgets, goals, notes, updatedAt: now
+    settings: defaultSettings(), categories, transactions, recurring, accounts, budgets, goals, notes, salaries, updatedAt: now
   };
 }
 
@@ -265,7 +348,8 @@ export function normalize(data) {
       scope: inferScope(tx, next.categories),
       btwRate: Number(tx.btwRate ?? tx.vat_rate) || 0,
       amount: Number(tx.amount) || 0,
-      recurrence: tx.recurrence || tx.recurring || 'eenmalig'
+      recurrence: tx.recurrence || tx.recurring || 'eenmalig',
+      recurringId: tx.recurringId || tx.recurring_id || null
     };
   });
   next.recurring = (Array.isArray(next.recurring) ? next.recurring : []).map((r) => {
@@ -278,7 +362,8 @@ export function normalize(data) {
       scope: inferScope(r, next.categories),
       active: r.active !== false,
       amount: Number(r.amount) || 0,
-      btwRate: Number(r.btwRate) || 0
+      btwRate: Number(r.btwRate) || 0,
+      accountId: r.accountId ? remap(r.accountId) : null
     };
   });
   next.budgets = (Array.isArray(next.budgets) ? next.budgets : []).map((b) => ({
@@ -300,11 +385,35 @@ export function normalize(data) {
     tags: Array.isArray(n.tags) ? n.tags : String(n.tag || '').split(',').map((t) => t.trim()).filter(Boolean),
     scope: inferScope(n, next.categories)
   }));
+  const hadSalaries = Array.isArray(data && data.salaries);
+  const salarySource = hadSalaries ? data.salaries : (next.demo ? demoSalaries(next.transactions) : []);
+  next.salaries = salarySource.map((s) => ({
+    id: remap(s.id),
+    employer: String(s.employer || '').trim(),
+    scope: s.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+    payMonth: String(s.payMonth || s.pay_month || monthKey()).slice(0, 7),
+    payDate: String(s.payDate || s.pay_date || '').slice(0, 10),
+    grossAmount: Number(s.grossAmount ?? s.gross_amount) || 0,
+    netAmount: Number(s.netAmount ?? s.net_amount) || 0,
+    taxWithheld: Number(s.taxWithheld ?? s.tax_withheld) || 0,
+    holidayAllowance: Number(s.holidayAllowance ?? s.holiday_allowance) || 0,
+    bonusAmount: Number(s.bonusAmount ?? s.bonus_amount) || 0,
+    hoursWorked: s.hoursWorked == null && s.hours_worked == null ? null : (Number(s.hoursWorked ?? s.hours_worked) || 0),
+    hourlyRate: s.hourlyRate == null && s.hourly_rate == null ? null : (Number(s.hourlyRate ?? s.hourly_rate) || 0),
+    transactionId: (s.transactionId || s.transaction_id) ? remap(s.transactionId || s.transaction_id) : null,
+    note: s.note || '',
+    createdAt: typeof s.createdAt === 'number' ? s.createdAt : (Date.parse(s.created_at || s.createdAt) || Date.now()),
+    updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : (Date.parse(s.updated_at || s.updatedAt) || Date.now())
+  })).filter((s) => s.employer && /^\d{4}-\d{2}$/.test(s.payMonth));
   next.settings = { ...defaultSettings(), ...(next.settings || {}) };
   next.settings.taxReservePct = Number(next.settings.taxReservePct ?? next.settings.tax_reserve_rate);
   if (!Number.isFinite(next.settings.taxReservePct)) next.settings.taxReservePct = 35;
   next.settings.defaultVatRate = Number(next.settings.defaultVatRate ?? next.settings.default_vat_rate);
   if (!Number.isFinite(next.settings.defaultVatRate)) next.settings.defaultVatRate = 21;
+  next.settings.syncAccountBalances = next.settings.syncAccountBalances !== false;
+  next.settings.monthStartDay = Math.min(28, Math.max(1, Number(next.settings.monthStartDay) || 1));
+  next.settings.currency = next.settings.currency || 'EUR';
+  next.settings.amountsIncludeBtw = next.settings.amountsIncludeBtw !== false;
   next.month = next.month || monthKey();
   next.scope = ['alles', 'prive', 'zakelijk'].includes(next.scope) ? next.scope : 'alles';
   next.demo = !!next.demo;
@@ -326,8 +435,256 @@ export function scopedState(state, scope = state.scope) {
     recurring: state.recurring.filter((r) => inScope(r, scope)),
     accounts: state.accounts.filter((a) => inScope(a, scope)),
     goals: state.goals.filter((g) => inScope(g, scope)),
-    notes: state.notes.filter((n) => inScope(n, scope))
+    notes: state.notes.filter((n) => inScope(n, scope)),
+    salaries: (state.salaries || []).filter((s) => inScope(s, scope))
   };
+}
+
+export function salaryYears(state) {
+  const years = new Set((state.salaries || []).map((s) => String(s.payMonth || '').slice(0, 4)).filter((y) => /^\d{4}$/.test(y)));
+  years.add(String(new Date().getFullYear()));
+  return [...years].sort((a, b) => b.localeCompare(a));
+}
+
+export function salaryEmployers(state, scope = state.scope) {
+  return [...new Set((state.salaries || []).filter((s) => inScope(s, scope)).map((s) => s.employer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
+}
+
+export function filterSalaries(state, { year = 'alles', employer = 'alles', scope = state.scope } = {}) {
+  return (state.salaries || [])
+    .filter((s) => inScope(s, scope))
+    .filter((s) => year === 'alles' || String(s.payMonth || '').startsWith(String(year)))
+    .filter((s) => employer === 'alles' || s.employer === employer)
+    .sort((a, b) => String(b.payMonth).localeCompare(String(a.payMonth)) || String(b.payDate).localeCompare(String(a.payDate)));
+}
+
+export function salaryKpis(state, year = 'alles', scope = state.scope) {
+  const rows = filterSalaries(state, { year, scope, employer: 'alles' });
+  const last = rows[0] || null;
+  const netTotal = rows.reduce((s, r) => s + (Number(r.netAmount) || 0), 0);
+  const grossTotal = rows.reduce((s, r) => s + (Number(r.grossAmount) || 0), 0);
+  const holidayTotal = rows.reduce((s, r) => s + (Number(r.holidayAllowance) || 0), 0);
+  const bonusTotal = rows.reduce((s, r) => s + (Number(r.bonusAmount) || 0), 0);
+  const byMonth = {};
+  for (const r of rows) byMonth[r.payMonth] = (byMonth[r.payMonth] || 0) + (Number(r.netAmount) || 0);
+  const months = Object.keys(byMonth);
+  const avgNet = months.length ? months.reduce((s, m) => s + byMonth[m], 0) / months.length : 0;
+  const ratio = grossTotal ? Math.round((netTotal / grossTotal) * 1000) / 10 : 0;
+  return { rows, last, netTotal, grossTotal, holidayTotal, bonusTotal, avgNet, ratio, monthCount: months.length };
+}
+
+export function salaryChartMonths(state, year = 'alles', scope = state.scope) {
+  const rows = filterSalaries(state, { year, scope, employer: 'alles' });
+  if (year !== 'alles') {
+    return Array.from({ length: 12 }, (_, i) => {
+      const key = year + '-' + String(i + 1).padStart(2, '0');
+      const hit = rows.filter((r) => r.payMonth === key);
+      return {
+        key,
+        gross: hit.reduce((s, r) => s + (Number(r.grossAmount) || 0), 0),
+        net: hit.reduce((s, r) => s + (Number(r.netAmount) || 0), 0)
+      };
+    });
+  }
+  const keys = [...new Set(rows.map((r) => r.payMonth))].sort();
+  const sliced = keys.slice(-12);
+  return sliced.map((key) => {
+    const hit = rows.filter((r) => r.payMonth === key);
+    return {
+      key,
+      gross: hit.reduce((s, r) => s + (Number(r.grossAmount) || 0), 0),
+      net: hit.reduce((s, r) => s + (Number(r.netAmount) || 0), 0)
+    };
+  });
+}
+
+export function salaryAlreadyBooked(state, salary) {
+  if (!salary) return false;
+  if (salary.transactionId && state.transactions.some((t) => t.id === salary.transactionId)) return true;
+  return (state.salaries || []).some((s) => s.id !== salary.id && s.payMonth === salary.payMonth && s.employer === salary.employer && s.transactionId && state.transactions.some((t) => t.id === s.transactionId));
+}
+
+export function defaultAccountId(state, scope) {
+  const want = scope === 'zakelijk' ? 'zakelijk' : 'betaal';
+  const hit = state.accounts.find((a) => a.scope === (scope || 'prive') && a.type === want)
+    || state.accounts.find((a) => a.scope === (scope || 'prive'))
+    || null;
+  return hit ? hit.id : null;
+}
+
+export function applyTxToBalance(state, tx, factor = 1) {
+  if (!state.settings || state.settings.syncAccountBalances === false) return;
+  if (!tx || !tx.accountId) return;
+  const acc = state.accounts.find((a) => a.id === tx.accountId);
+  if (!acc) return;
+  const amount = (Number(tx.amount) || 0) * factor;
+  const income = tx.type === 'inkomst';
+  const delta = (acc.liability || acc.type === 'schuld')
+    ? (income ? -amount : amount)
+    : (income ? amount : -amount);
+  acc.balance = Math.round(((Number(acc.balance) || 0) + delta) * 100) / 100;
+}
+
+export function saveTransaction(state, payload, existing) {
+  if (existing) {
+    applyTxToBalance(state, existing, -1);
+    Object.assign(existing, payload);
+    applyTxToBalance(state, existing, 1);
+    return existing;
+  }
+  const tx = { id: uid(), recurringId: null, ...payload };
+  state.transactions.unshift(tx);
+  applyTxToBalance(state, tx, 1);
+  return tx;
+}
+
+export function removeTransaction(state, id) {
+  const tx = state.transactions.find((x) => x.id === id);
+  if (!tx) return null;
+  applyTxToBalance(state, tx, -1);
+  state.transactions = state.transactions.filter((x) => x.id !== id);
+  (state.salaries || []).forEach((sal) => { if (sal.transactionId === id) sal.transactionId = null; });
+  return tx;
+}
+
+export function bookSalaryAsIncome(state, salary, accountId) {
+  if (!salary || salaryAlreadyBooked(state, salary)) return null;
+  const amount = Number(salary.netAmount) || 0;
+  if (!(amount > 0)) return null;
+  let cat = state.categories.find((c) => c.kind === 'inkomst' && c.name === 'Salaris');
+  if (!cat) {
+    cat = { id: uid(), name: 'Salaris', kind: 'inkomst', budget: 0, scope: salary.scope || 'prive' };
+    state.categories.push(cat);
+  }
+  const tx = saveTransaction(state, {
+    type: 'inkomst',
+    amount,
+    categoryId: cat.id,
+    category: 'Salaris',
+    description: 'Salaris ' + salary.payMonth + (salary.employer ? ' · ' + salary.employer : ''),
+    date: salary.payDate || (salary.payMonth + '-01'),
+    recurrence: 'eenmalig',
+    note: salary.note || '',
+    scope: salary.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+    btwRate: 0,
+    accountId: accountId || defaultAccountId(state, salary.scope),
+    recurringId: null
+  });
+  salary.transactionId = tx.id;
+  salary.updatedAt = Date.now();
+  return tx;
+}
+
+export function syncLinkedSalaryTx(state, salary, accountId) {
+  if (!salary || !salary.transactionId) return null;
+  const tx = state.transactions.find((t) => t.id === salary.transactionId);
+  if (!tx) {
+    salary.transactionId = null;
+    return null;
+  }
+  return saveTransaction(state, {
+    ...tx,
+    amount: Number(salary.netAmount) || 0,
+    date: salary.payDate || tx.date,
+    scope: salary.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+    description: 'Salaris ' + salary.payMonth + (salary.employer ? ' · ' + salary.employer : ''),
+    note: salary.note || '',
+    accountId: accountId || tx.accountId || defaultAccountId(state, salary.scope)
+  }, tx);
+}
+
+export function removeSalary(state, id, dropTx = true) {
+  const sal = (state.salaries || []).find((s) => s.id === id);
+  if (!sal) return;
+  if (dropTx && sal.transactionId) removeTransaction(state, sal.transactionId);
+  state.salaries = state.salaries.filter((s) => s.id !== id);
+}
+
+export function periodBounds(month, startDay = 1) {
+  const [y, m] = String(month || monthKey()).split('-').map(Number);
+  const day = Math.min(28, Math.max(1, Number(startDay) || 1));
+  if (day === 1) return { start: month + '-01', end: isoDate(new Date(y, m, 0)) };
+  return { start: isoDate(new Date(y, m - 1, day)), end: isoDate(new Date(y, m, day - 1)) };
+}
+
+export function recurringBookedInMonth(state, rec, month = state.month) {
+  if (!rec) return false;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  return (state.transactions || []).some((tx) => {
+    const dates = occurrencesInMonth(tx, month).concat(occurrencesInMonth(tx, shiftMonth(month, 1))).map((r) => r.occurrenceDate);
+    const inPeriod = dates.some((d) => d >= start && d <= end) || (tx.date >= start && tx.date <= end);
+    if (!inPeriod) return false;
+    if (tx.recurringId && tx.recurringId === rec.id) return true;
+    return tx.description === rec.name && Math.abs((Number(tx.amount) || 0) - (Number(rec.amount) || 0)) < 0.001;
+  });
+}
+
+export function bookRecurringThisMonth(state, rec, month = state.month) {
+  if (!rec || rec.active === false || recurringBookedInMonth(state, rec, month)) return null;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  const today = isoDate(new Date());
+  let date = rec.nextDate;
+  if (!date || date < start || date > end) date = today >= start && today <= end ? today : start;
+  const tx = saveTransaction(state, {
+    type: rec.type || 'uitgave',
+    amount: rec.amount,
+    categoryId: rec.categoryId,
+    category: rec.category,
+    description: rec.name,
+    date,
+    recurrence: 'eenmalig',
+    note: rec.note || '',
+    scope: rec.scope || 'prive',
+    btwRate: rec.btwRate || 0,
+    accountId: rec.accountId || defaultAccountId(state, rec.scope),
+    recurringId: rec.id
+  });
+  let guard = 0;
+  while (rec.nextDate && rec.nextDate <= end && guard++ < 24) advanceRecurring(rec);
+  return tx;
+}
+
+export function goalMonthlyNeed(goal, today = new Date()) {
+  const remain = Math.max(0, (Number(goal.target) || 0) - (Number(goal.current) || 0));
+  if (!remain) return 0;
+  if (!goal.deadline) return remain;
+  const end = parseISO(goal.deadline);
+  const days = Math.max(1, Math.ceil((end - today) / 86400000));
+  return Math.round((remain / Math.max(1, days / 30.44)) * 100) / 100;
+}
+
+export function depositToGoal(state, goal, amount, opts = {}) {
+  const n = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!(n > 0) || !goal) return null;
+  goal.current = Math.round(((Number(goal.current) || 0) + n) * 100) / 100;
+  if (goal.current >= goal.target) goal.completed = true;
+  if (!opts.recordTx) return { goal, tx: null };
+  let cat = state.categories.find((c) => c.kind === 'uitgave' && /spaar|doel/i.test(c.name))
+    || state.categories.find((c) => c.kind === 'uitgave' && c.name === 'Overig');
+  if (!cat) {
+    cat = { id: uid(), name: 'Sparen', kind: 'uitgave', budget: 0, scope: goal.scope || 'prive' };
+    state.categories.push(cat);
+  }
+  const sourceId = opts.accountId || defaultAccountId(state, goal.scope);
+  const tx = saveTransaction(state, {
+    type: 'uitgave',
+    amount: n,
+    categoryId: cat.id,
+    category: cat.name,
+    description: 'Storting · ' + goal.title,
+    date: isoDate(new Date()),
+    recurrence: 'eenmalig',
+    note: opts.note || '',
+    scope: goal.scope || 'prive',
+    btwRate: 0,
+    accountId: sourceId,
+    recurringId: null
+  });
+  if (opts.savingsAccountId && opts.savingsAccountId !== sourceId) {
+    const sav = state.accounts.find((a) => a.id === opts.savingsAccountId);
+    if (sav) sav.balance = Math.round(((Number(sav.balance) || 0) + n) * 100) / 100;
+  }
+  return { goal, tx };
 }
 
 function daysInMonth(year, month) {
@@ -372,8 +729,18 @@ export function occurrencesInMonth(tx, month) {
 }
 
 export function monthTransactions(state, month = state.month) {
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const { start, end } = periodBounds(month, startDay);
+  const months = startDay === 1 ? [month] : [month, shiftMonth(month, 1)];
+  const seen = new Set();
   return scopedState(state).transactions
-    .flatMap((tx) => occurrencesInMonth(tx, month))
+    .flatMap((tx) => months.flatMap((m) => occurrencesInMonth(tx, m)))
+    .filter((tx) => {
+      if (tx.occurrenceDate < start || tx.occurrenceDate > end) return false;
+      if (seen.has(tx.occurrenceId)) return false;
+      seen.add(tx.occurrenceId);
+      return true;
+    })
     .sort((a, b) => (a.occurrenceDate < b.occurrenceDate ? 1 : a.occurrenceDate > b.occurrenceDate ? -1 : 0));
 }
 
@@ -449,18 +816,25 @@ export function upcomingRecurring(state, month = state.month, today = new Date()
 
 export function monthForecast(state, month = state.month, today = new Date()) {
   const totals = monthTotals(state, month);
-  const upcoming = upcomingRecurring(state, month, today);
+  const upcoming = upcomingRecurring(state, month, today).filter((r) => !recurringBookedInMonth(state, r, month));
   let upIn = 0;
   let upOut = 0;
   for (const r of upcoming) {
     if (r.type === 'inkomst') upIn += r.amount;
     else upOut += r.amount;
   }
+  const salaryBooked = totals.rows.some((tx) => tx.type === 'inkomst' && (tx.category === 'Salaris' || /salaris/i.test(tx.description || '')));
+  const salaryUpcoming = upcoming.some((r) => r.type === 'inkomst' && /salaris/i.test(r.name || ''));
+  const kpis = salaryKpis(state, String(month).slice(0, 4), state.scope);
+  const salaryHint = kpis.last ? Number(kpis.last.netAmount) || 0 : Number(kpis.avgNet) || 0;
+  let salaryIn = 0;
+  if (!salaryBooked && !salaryUpcoming && salaryHint > 0 && month >= monthKey(today)) salaryIn = salaryHint;
+  upIn += salaryIn;
   const expenseCats = scopedState(state).categories.filter((c) => c.kind === 'uitgave');
   const remainingBudget = expenseCats.reduce((s, c) => s + Math.max(0, (Number(c.budget) || 0) - (totals.byCat[c.id] || 0)), 0);
   const expectedNet = totals.net + upIn - upOut;
   const conservativeNet = expectedNet - remainingBudget;
-  return { totals, upcoming, upIn, upOut, remainingBudget, expectedNet, conservativeNet };
+  return { totals, upcoming, upIn, upOut, remainingBudget, expectedNet, conservativeNet, salaryIn, salaryBooked };
 }
 
 function splitBtw(amount, rate, include) {
@@ -518,6 +892,25 @@ export function exportCSV(state) {
   for (const tx of state.transactions) {
     const cat = categoryById(state, tx.categoryId);
     const cells = [tx.id, tx.type, String(tx.amount).replace('.', ','), cat ? cat.name : '', tx.description, tx.date, tx.recurrence || 'eenmalig', tx.scope || 'prive', tx.btwRate || 0, tx.note || ''];
+    lines.push(cells.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(';'));
+  }
+  return lines.join('\n');
+}
+
+export function exportSalaryCSV(state) {
+  const header = ['id', 'werkgever', 'scope', 'maand', 'uitbetaaldatum', 'bruto', 'netto', 'loonheffing', 'vakantiegeld', 'bonus', 'uren', 'uurloon', 'transactie_id', 'notitie'];
+  const lines = [header.join(';')];
+  const rows = [...(state.salaries || [])].sort((a, b) => String(b.payMonth).localeCompare(String(a.payMonth)) || String(b.payDate).localeCompare(String(a.payDate)));
+  for (const s of rows) {
+    const cells = [
+      s.id, s.employer, s.scope || 'prive', s.payMonth, s.payDate,
+      String(s.grossAmount).replace('.', ','), String(s.netAmount).replace('.', ','),
+      String(s.taxWithheld).replace('.', ','), String(s.holidayAllowance).replace('.', ','),
+      String(s.bonusAmount).replace('.', ','),
+      s.hoursWorked == null ? '' : String(s.hoursWorked).replace('.', ','),
+      s.hourlyRate == null ? '' : String(s.hourlyRate).replace('.', ','),
+      s.transactionId || '', s.note || ''
+    ];
     lines.push(cells.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(';'));
   }
   return lines.join('\n');
