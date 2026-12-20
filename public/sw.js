@@ -1,4 +1,4 @@
-const CACHE = 'thp-finance-v11';
+const CACHE = 'thp-finance-v12';
 const SHELL = [
   './',
   'index.html',
