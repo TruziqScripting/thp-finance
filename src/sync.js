@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { isUuid } from './format.js';
 import {
-  applyBudgets, defaultCategories, loadCloudConfig, localHasFinanceData, normalize, syncBudgetRows
+  applyBudgets, defaultCategories, loadCloudConfig, localHasFinanceData, normalize, normalizeRecurrence, parseMonthlyLimit, syncBudgetRows
 } from './store.js';
 
 const AUTH_STORAGE_KEY = 'thpm-auth';
@@ -191,6 +191,10 @@ function num(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+function monthlyLimitValue(v) {
+  return parseMonthlyLimit(v, 0);
+}
+
 function dateOnly(v) {
   return v ? String(v).slice(0, 10) : null;
 }
@@ -246,15 +250,16 @@ export async function pushState(state) {
     const txs = state.transactions.map((t) => rowUser(uid, {
       id: t.id, type: t.type, scope: t.scope || 'prive', amount: num(t.amount),
       category: catName(state, t), description: t.description, date: t.date,
-      recurring: t.recurrence || t.recurring || 'eenmalig', vat_rate: num(t.btwRate),
+      recurring: normalizeRecurrence(t.recurrence || t.recurring || 'eenmalig'), vat_rate: num(t.btwRate),
       account_id: t.accountId && isUuid(t.accountId) ? t.accountId : null, note: t.note || ''
     }));
     const buds = (state.budgets || []).map((b) => rowUser(uid, {
-      id: b.id, category: b.category, scope: b.scope || 'prive', monthly_limit: num(b.monthly_limit)
+      id: b.id, category: b.category, scope: b.scope || 'prive',
+      monthly_limit: monthlyLimitValue(b.monthly_limit !== undefined ? b.monthly_limit : b.monthlyLimit)
     }));
     const recs = state.recurring.map((r) => rowUser(uid, {
       id: r.id, name: r.name, type: r.type || 'uitgave', scope: r.scope || 'prive',
-      category: catName(state, r), amount: num(r.amount), frequency: r.frequency || 'maandelijks',
+      category: catName(state, r), amount: num(r.amount), frequency: normalizeRecurrence(r.frequency || 'maandelijks', 'maandelijks'),
       next_date: r.nextDate, active: r.active !== false, note: r.note || ''
     }));
     const goals = state.goals.map((g) => rowUser(uid, {
@@ -316,7 +321,7 @@ function rebuildCategories(txs, recs, budgets) {
   const add = (name, kind, scope) => {
     if (!name) return;
     if (!cats.some((c) => c.name === name && c.kind === kind)) {
-      cats.push({ id: crypto.randomUUID(), name, kind, budget: 0, scope: scope || 'prive' });
+      cats.push({ id: crypto.randomUUID(), name, kind, budget: 0, monthlyLimit: 0, scope: scope || 'prive' });
     }
   };
   for (const t of txs) add(t.category, t.type === 'inkomst' ? 'inkomst' : 'uitgave', t.scope);
@@ -350,18 +355,19 @@ export async function pullState(localState) {
       setStatus('cloud');
       return { state: null, empty: true };
     }
-    const budgets = (buds.data || []).map((b) => ({
-      id: b.id, category: b.category, scope: b.scope, monthly_limit: num(b.monthly_limit)
-    }));
+    const budgets = (buds.data || []).map((b) => {
+      const limit = monthlyLimitValue(b.monthly_limit);
+      return { id: b.id, category: b.category, scope: b.scope, monthly_limit: limit, monthlyLimit: limit };
+    });
     const transactions = (txs.data || []).map((t) => ({
       id: t.id, type: t.type, amount: num(t.amount), category: t.category, description: t.description,
-      date: dateOnly(t.date), recurrence: t.recurring || 'eenmalig', note: t.note || '',
+      date: dateOnly(t.date), recurrence: normalizeRecurrence(t.recurring || 'eenmalig'), note: t.note || '',
       scope: t.scope, btwRate: num(t.vat_rate), accountId: t.account_id || null,
       recurringId: ((localState && localState.transactions) || []).find((x) => x.id === t.id)?.recurringId || null
     }));
     const recurring = (recs.data || []).map((r) => ({
       id: r.id, name: r.name, amount: num(r.amount), type: r.type, category: r.category,
-      frequency: r.frequency, nextDate: dateOnly(r.next_date), scope: r.scope,
+      frequency: normalizeRecurrence(r.frequency || 'maandelijks', 'maandelijks'), nextDate: dateOnly(r.next_date), scope: r.scope,
       active: r.active !== false, note: r.note || '',
       accountId: ((localState && localState.recurring) || []).find((x) => x.id === r.id)?.accountId || null
     }));

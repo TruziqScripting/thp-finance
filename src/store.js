@@ -7,8 +7,21 @@ export const RECUR = [
   { id: 'eenmalig', label: 'Eenmalig' },
   { id: 'wekelijks', label: 'Wekelijks' },
   { id: 'maandelijks', label: 'Maandelijks' },
+  { id: 'quarterly', label: 'Per kwartaal' },
   { id: 'jaarlijks', label: 'Jaarlijks' }
 ];
+
+export function normalizeRecurrence(value, fallback = 'eenmalig') {
+  const s = String(value || fallback).trim().toLowerCase();
+  if (s === 'quarterly' || s === 'kwartaal' || s === 'per kwartaal' || s === 'per-kwartaal') return 'quarterly';
+  if (RECUR.some((r) => r.id === s)) return s;
+  return fallback;
+}
+
+export function recurLabel(value) {
+  const id = normalizeRecurrence(value);
+  return (RECUR.find((r) => r.id === id) || {}).label || id;
+}
 
 export const SCOPES = [
   { id: 'alles', label: 'Alles' },
@@ -43,8 +56,44 @@ const DEFAULT_INCOME = [
   { name: 'Overig inkomen', budget: 0, scope: 'prive' }
 ];
 
+export function isUnlimitedLimit(value) {
+  if (value === null) return true;
+  if (typeof value !== 'string') return false;
+  const s = value.trim().toLowerCase();
+  return s === 'null' || s === 'geen limiet' || s === 'zonder maandlimiet' || s === 'vrij' || s === 'tracking';
+}
+
+export function parseMonthlyLimit(value, fallback = 0) {
+  if (isUnlimitedLimit(value)) return null;
+  if (value === undefined || value === '') return fallback;
+  const n = typeof value === 'number' ? value : Number(String(value).trim().replace(/\s/g, '').replace(',', '.'));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(n * 100) / 100;
+}
+
+export function categoryMonthlyLimit(cat) {
+  if (!cat) return 0;
+  if (cat.kind === 'inkomst') return 0;
+  if (cat.monthlyLimit !== undefined) return parseMonthlyLimit(cat.monthlyLimit, parseMonthlyLimit(cat.budget, 0));
+  if (cat.monthly_limit !== undefined) return parseMonthlyLimit(cat.monthly_limit, parseMonthlyLimit(cat.budget, 0));
+  return parseMonthlyLimit(cat.budget, 0);
+}
+
+export function hasMonthlyLimit(cat) {
+  return categoryMonthlyLimit(cat) != null;
+}
+
+export function setCategoryLimit(cat, limit) {
+  if (!cat) return cat;
+  const next = cat.kind === 'inkomst' ? 0 : parseMonthlyLimit(limit, 0);
+  cat.budget = next;
+  cat.monthlyLimit = next;
+  return cat;
+}
+
 function cat(name, kind, budget, scope) {
-  return { id: uid(), name, kind, budget: Number(budget) || 0, scope: scope || 'prive' };
+  const limit = kind === 'uitgave' ? parseMonthlyLimit(budget, 0) : 0;
+  return { id: uid(), name, kind, budget: limit, monthlyLimit: limit, scope: scope || 'prive' };
 }
 
 export function defaultCategories() {
@@ -104,12 +153,16 @@ export function emptyState() {
 }
 
 export function budgetsFromCategories(categories) {
-  return (categories || []).filter((c) => c.kind === 'uitgave').map((c) => ({
-    id: uid(),
-    category: c.name,
-    scope: c.scope || 'prive',
-    monthly_limit: Number(c.budget) || 0
-  }));
+  return (categories || []).filter((c) => c.kind === 'uitgave').map((c) => {
+    const limit = categoryMonthlyLimit(c);
+    return {
+      id: uid(),
+      category: c.name,
+      scope: c.scope || 'prive',
+      monthly_limit: limit,
+      monthlyLimit: limit
+    };
+  });
 }
 
 export function applyBudgets(categories, budgets) {
@@ -117,8 +170,12 @@ export function applyBudgets(categories, budgets) {
   for (const b of budgets || []) {
     const hit = next.find((c) => c.kind === 'uitgave' && c.name === b.category && (c.scope || 'prive') === (b.scope || 'prive'))
       || next.find((c) => c.kind === 'uitgave' && c.name === b.category);
-    if (hit) hit.budget = Number(b.monthly_limit) || 0;
-    else next.push({ id: uid(), name: b.category, kind: 'uitgave', budget: Number(b.monthly_limit) || 0, scope: b.scope || 'prive' });
+    const limit = parseMonthlyLimit(
+      b.monthly_limit !== undefined ? b.monthly_limit : (b.monthlyLimit !== undefined ? b.monthlyLimit : b.budget),
+      0
+    );
+    if (hit) setCategoryLimit(hit, limit);
+    else next.push({ id: uid(), name: b.category, kind: 'uitgave', budget: limit, monthlyLimit: limit, scope: b.scope || 'prive' });
   }
   return next;
 }
@@ -127,11 +184,14 @@ export function syncBudgetRows(state) {
   const rows = [];
   for (const c of state.categories.filter((x) => x.kind === 'uitgave')) {
     const existing = (state.budgets || []).find((b) => b.category === c.name && (b.scope || 'prive') === (c.scope || 'prive'));
+    const limit = categoryMonthlyLimit(c);
+    setCategoryLimit(c, limit);
     rows.push({
       id: existing ? existing.id : uid(),
       category: c.name,
       scope: c.scope || 'prive',
-      monthly_limit: Number(c.budget) || 0
+      monthly_limit: limit,
+      monthlyLimit: limit
     });
   }
   state.budgets = rows;
@@ -142,7 +202,7 @@ export function localHasFinanceData(state) {
   return !!(state.transactions.length || state.recurring.length || state.goals.length || state.notes.length
     || (state.salaries || []).length
     || state.accounts.some((a) => Number(a.balance))
-    || state.categories.some((c) => Number(c.budget)));
+    || state.categories.some((c) => c.kind === 'uitgave' && (categoryMonthlyLimit(c) == null || Number(categoryMonthlyLimit(c)))));
 }
 
 function salaryRow(partial) {
@@ -257,6 +317,7 @@ export function seedState() {
     tx('uitgave', 78, 'Vrije tijd', 'Concert Melkweg', '2026-12-15'),
     tx('uitgave', 55, 'Vrije tijd', 'Cadeau collega', '2026-12-18'),
     tx('uitgave', 24.95, 'Overig', 'Apotheek', '2026-12-09', 'eenmalig', '', { btwRate: 9 }),
+    tx('uitgave', 45, 'Overig', 'Aansprakelijkheidsverzekering', '2026-10-15', 'quarterly'),
     tx('uitgave', 1150, 'Wonen', 'Huur appartement', '2026-11-01'),
     tx('uitgave', 312.8, 'Boodschappen', 'Boodschappen november', '2026-11-22'),
     tx('uitgave', 49, 'Vervoer', 'NS Flex', '2026-11-02'),
@@ -271,6 +332,7 @@ export function seedState() {
     { id: uid(), name: 'iCloud+', amount: 2.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-06', scope: 'prive', btwRate: 21, active: true, note: '' },
     { id: uid(), name: 'Adobe Fotografie', amount: 17.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-08', scope: 'zakelijk', btwRate: 21, active: true, note: 'THP beeld' },
     { id: uid(), name: 'Zorgverzekering', amount: 148.5, type: 'uitgave', categoryId: C('Overig', 'uitgave').id, category: 'Overig', frequency: 'maandelijks', nextDate: '2026-12-28', scope: 'prive', btwRate: 0, active: true, note: 'Nog te verwachten in december' },
+    { id: uid(), name: 'Aansprakelijkheidsverzekering', amount: 45, type: 'uitgave', categoryId: C('Overig', 'uitgave').id, category: 'Overig', frequency: 'quarterly', nextDate: '2027-01-15', scope: 'prive', btwRate: 0, active: true, note: 'Per kwartaal' },
     { id: uid(), name: 'Domein + hosting THP', amount: 96, type: 'uitgave', categoryId: C('Zakelijk / THP', 'uitgave').id, category: 'Zakelijk / THP', frequency: 'jaarlijks', nextDate: '2027-03-01', scope: 'zakelijk', btwRate: 21, active: true, note: '' },
     { id: uid(), name: 'Salaris', amount: 3250, type: 'inkomst', categoryId: C('Salaris', 'inkomst').id, category: 'Salaris', frequency: 'maandelijks', nextDate: '2027-01-01', scope: 'prive', btwRate: 0, active: true, note: '' }
   ];
@@ -333,7 +395,20 @@ export function normalize(data) {
     return idMap.get(id);
   };
   next.categories = Array.isArray(next.categories) && next.categories.length ? next.categories : defaultCategories();
-  next.categories = next.categories.map((c) => ({ ...c, id: remap(c.id), scope: c.scope || (/thp|zakelijk/i.test(c.name) ? 'zakelijk' : 'prive'), budget: Number(c.budget) || 0 }));
+  next.categories = next.categories.map((c) => {
+    const kind = c.kind === 'inkomst' ? 'inkomst' : (c.kind || 'uitgave');
+    const raw = c.monthlyLimit !== undefined ? c.monthlyLimit
+      : (c.monthly_limit !== undefined ? c.monthly_limit : c.budget);
+    const limit = kind === 'inkomst' ? 0 : parseMonthlyLimit(raw, 0);
+    return {
+      ...c,
+      id: remap(c.id),
+      kind,
+      scope: c.scope || (/thp|zakelijk/i.test(c.name) ? 'zakelijk' : 'prive'),
+      budget: limit,
+      monthlyLimit: limit
+    };
+  });
   next.accounts = Array.isArray(next.accounts) && next.accounts.length ? next.accounts.map((a) => ({
     ...a, id: remap(a.id), scope: a.scope || (a.type === 'zakelijk' ? 'zakelijk' : 'prive'), liability: a.liability || a.type === 'schuld', balance: Number(a.balance) || 0, notes: a.notes || ''
   })) : defaultAccounts().map((a) => ({ ...a, balance: next.demo ? a.balance : 0 }));
@@ -348,7 +423,7 @@ export function normalize(data) {
       scope: inferScope(tx, next.categories),
       btwRate: Number(tx.btwRate ?? tx.vat_rate) || 0,
       amount: Number(tx.amount) || 0,
-      recurrence: tx.recurrence || tx.recurring || 'eenmalig',
+      recurrence: normalizeRecurrence(tx.recurrence || tx.recurring || 'eenmalig'),
       recurringId: tx.recurringId || tx.recurring_id || null
     };
   });
@@ -362,16 +437,24 @@ export function normalize(data) {
       scope: inferScope(r, next.categories),
       active: r.active !== false,
       amount: Number(r.amount) || 0,
+      frequency: normalizeRecurrence(r.frequency || 'maandelijks', 'maandelijks'),
       btwRate: Number(r.btwRate) || 0,
       accountId: r.accountId ? remap(r.accountId) : null
     };
   });
-  next.budgets = (Array.isArray(next.budgets) ? next.budgets : []).map((b) => ({
-    id: remap(b.id),
-    category: b.category || '',
-    scope: b.scope === 'zakelijk' ? 'zakelijk' : 'prive',
-    monthly_limit: Number(b.monthly_limit) || 0
-  })).filter((b) => b.category);
+  next.budgets = (Array.isArray(next.budgets) ? next.budgets : []).map((b) => {
+    const limit = parseMonthlyLimit(
+      b.monthly_limit !== undefined ? b.monthly_limit : (b.monthlyLimit !== undefined ? b.monthlyLimit : b.budget),
+      0
+    );
+    return {
+      id: remap(b.id),
+      category: b.category || '',
+      scope: b.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+      monthly_limit: limit,
+      monthlyLimit: limit
+    };
+  }).filter((b) => b.category);
   if (next.budgets.length) next.categories = applyBudgets(next.categories, next.budgets);
   else next.budgets = budgetsFromCategories(next.categories).map((b) => {
     const prev = (Array.isArray(data && data.budgets) ? data.budgets : []).find((x) => x.category === b.category && (x.scope || 'prive') === b.scope);
@@ -553,7 +636,7 @@ export function bookSalaryAsIncome(state, salary, accountId) {
   if (!(amount > 0)) return null;
   let cat = state.categories.find((c) => c.kind === 'inkomst' && c.name === 'Salaris');
   if (!cat) {
-    cat = { id: uid(), name: 'Salaris', kind: 'inkomst', budget: 0, scope: salary.scope || 'prive' };
+    cat = { id: uid(), name: 'Salaris', kind: 'inkomst', budget: 0, monthlyLimit: 0, scope: salary.scope || 'prive' };
     state.categories.push(cat);
   }
   const tx = saveTransaction(state, {
@@ -662,7 +745,7 @@ export function depositToGoal(state, goal, amount, opts = {}) {
   let cat = state.categories.find((c) => c.kind === 'uitgave' && /spaar|doel/i.test(c.name))
     || state.categories.find((c) => c.kind === 'uitgave' && c.name === 'Overig');
   if (!cat) {
-    cat = { id: uid(), name: 'Sparen', kind: 'uitgave', budget: 0, scope: goal.scope || 'prive' };
+    cat = { id: uid(), name: 'Sparen', kind: 'uitgave', budget: 0, monthlyLimit: 0, scope: goal.scope || 'prive' };
     state.categories.push(cat);
   }
   const sourceId = opts.accountId || defaultAccountId(state, goal.scope);
@@ -715,6 +798,13 @@ export function occurrencesInMonth(tx, month) {
     const d = new Date(y, monthIndex, day);
     return d < start ? [] : [hit(d)];
   }
+  if (rec === 'quarterly') {
+    const diff = (y - start.getFullYear()) * 12 + (monthIndex - start.getMonth());
+    if (diff < 0 || diff % 3 !== 0) return [];
+    const day = Math.min(start.getDate(), daysInMonth(y, monthIndex));
+    const d = new Date(y, monthIndex, day);
+    return d < start ? [] : [hit(d)];
+  }
   if (rec === 'wekelijks') {
     const out = [];
     const d = new Date(start);
@@ -752,23 +842,150 @@ export function accountById(state, id) {
   return state.accounts.find((a) => a.id === id);
 }
 
-export function monthTotals(state, month = state.month) {
-  const rows = monthTransactions(state, month);
+export function totalsFromRows(rows) {
   let income = 0;
   let expense = 0;
   const byCat = {};
-  for (const tx of rows) {
+  for (const tx of rows || []) {
     if (tx.type === 'inkomst') income += tx.amount;
     else expense += tx.amount;
     if (tx.type === 'uitgave') byCat[tx.categoryId] = (byCat[tx.categoryId] || 0) + tx.amount;
   }
-  return { income, expense, net: income - expense, byCat, rows };
+  return { income, expense, net: income - expense, byCat, rows: rows || [] };
+}
+
+export function monthTotals(state, month = state.month) {
+  return totalsFromRows(monthTransactions(state, month));
+}
+
+export function periodRange(period = {}) {
+  const type = period.type || 'maand';
+  const month = period.month || monthKey();
+  const year = Number(period.year) || Number(String(month).slice(0, 4));
+  const quarter = Math.min(4, Math.max(1, Number(period.quarter) || Math.floor((Number(String(month).slice(5, 7)) - 1) / 3) + 1));
+  if (type === 'alles') return { type, start: '0000-01-01', end: '9999-12-31', year, quarter, month, label: 'Alles' };
+  if (type === 'jaar') return { type, start: year + '-01-01', end: year + '-12-31', year, quarter, month, label: String(year) };
+  if (type === 'kwartaal') {
+    const startMonth = (quarter - 1) * 3 + 1;
+    const endMonth = startMonth + 2;
+    const endDay = daysInMonth(year, endMonth - 1);
+    return {
+      type, year, quarter, month,
+      start: year + '-' + String(startMonth).padStart(2, '0') + '-01',
+      end: year + '-' + String(endMonth).padStart(2, '0') + '-' + String(endDay).padStart(2, '0'),
+      label: 'Q' + quarter + ' ' + year
+    };
+  }
+  const bounds = periodBounds(month, period.startDay || 1);
+  return { type: 'maand', ...bounds, year, quarter, month, label: month };
+}
+
+export function periodTransactions(state, period = {}) {
+  const range = periodRange({ ...period, startDay: Number(state.settings && state.settings.monthStartDay) || 1, month: period.month || state.month });
+  if (range.type === 'maand') return monthTransactions(state, range.month);
+  const months = [];
+  const txs = scopedState(state).transactions;
+  if (range.type === 'alles') {
+    const years = new Set([range.year, new Date().getFullYear()]);
+    for (const tx of txs) {
+      const y = Number(String(tx.date || '').slice(0, 4));
+      if (y) { years.add(y); years.add(y + 1); }
+    }
+    const list = [...years].filter((y) => y >= 2000 && y <= 2100).sort();
+    const from = list[0] || range.year;
+    const to = list[list.length - 1] || range.year;
+    for (let y = from; y <= to; y++) {
+      for (let m = 1; m <= 12; m++) months.push(y + '-' + String(m).padStart(2, '0'));
+    }
+  } else if (range.type === 'jaar') {
+    for (let m = 1; m <= 12; m++) months.push(range.year + '-' + String(m).padStart(2, '0'));
+  } else {
+    const startMonth = (range.quarter - 1) * 3 + 1;
+    for (let i = 0; i < 3; i++) months.push(range.year + '-' + String(startMonth + i).padStart(2, '0'));
+  }
+  const seen = new Set();
+  return txs
+    .flatMap((tx) => months.flatMap((m) => occurrencesInMonth(tx, m)))
+    .filter((tx) => {
+      if (tx.occurrenceDate < range.start || tx.occurrenceDate > range.end) return false;
+      if (seen.has(tx.occurrenceId)) return false;
+      seen.add(tx.occurrenceId);
+      return true;
+    })
+    .sort((a, b) => (a.occurrenceDate < b.occurrenceDate ? 1 : a.occurrenceDate > b.occurrenceDate ? -1 : 0));
+}
+
+export function periodTotals(state, period = {}) {
+  return totalsFromRows(periodTransactions(state, period));
+}
+
+export function budgetSummary(state, month = state.month) {
+  const totals = monthTotals(state, month);
+  const cats = scopedState(state).categories.filter((c) => c.kind === 'uitgave');
+  let limitTotal = 0;
+  let spentLimited = 0;
+  let spentUnlimited = 0;
+  let limitedCount = 0;
+  let unlimitedCount = 0;
+  let overCount = 0;
+  for (const c of cats) {
+    const spent = totals.byCat[c.id] || 0;
+    const limit = categoryMonthlyLimit(c);
+    if (limit == null) {
+      unlimitedCount += 1;
+      spentUnlimited += spent;
+    } else {
+      limitedCount += 1;
+      limitTotal += limit;
+      spentLimited += spent;
+      if (limit > 0 && spent > limit) overCount += 1;
+    }
+  }
+  const remaining = limitTotal - spentLimited;
+  const usedPct = limitTotal > 0 ? Math.round((spentLimited / limitTotal) * 100) : 0;
+  return {
+    totals,
+    cats,
+    limitTotal,
+    spentLimited,
+    spentUnlimited,
+    limitedCount,
+    unlimitedCount,
+    overCount,
+    remaining,
+    usedPct,
+    over: limitTotal > 0 && spentLimited > limitTotal,
+    allUnlimited: limitedCount === 0 && unlimitedCount > 0
+  };
+}
+
+export function recurringBudgetImpact(state, rec) {
+  const cat = rec ? categoryById(state, rec.categoryId) : null;
+  const amount = Number(rec && rec.amount) || 0;
+  const monthly = rec ? monthlyEquivalent(rec) : amount;
+  const limit = cat ? categoryMonthlyLimit(cat) : 0;
+  if (!cat || (rec && rec.type === 'inkomst')) {
+    return { cat, amount, monthly, limit: 0, unlimited: false, pct: 0, label: 'Telt mee in de maandprognose' };
+  }
+  if (limit == null) {
+    return {
+      cat, amount, monthly, limit: null, unlimited: true, pct: null,
+      label: 'Geen limiet · geplande uitgave ' + amount
+    };
+  }
+  return {
+    cat, amount, monthly, limit, unlimited: false,
+    pct: limit > 0 ? Math.round((monthly / limit) * 100) : 0,
+    label: 'Budget ' + cat.name
+  };
 }
 
 export function monthlyEquivalent(item) {
   const n = Number(item.amount) || 0;
-  if (item.frequency === 'wekelijks' || item.recurrence === 'wekelijks') return n * 52 / 12;
-  if (item.frequency === 'jaarlijks' || item.recurrence === 'jaarlijks') return n / 12;
+  const freq = normalizeRecurrence(item.frequency || item.recurrence || 'maandelijks', 'maandelijks');
+  if (freq === 'wekelijks') return n * 52 / 12;
+  if (freq === 'jaarlijks') return n / 12;
+  if (freq === 'quarterly') return n / 3;
   return n;
 }
 
@@ -779,12 +996,25 @@ export function recurringTotals(state) {
   return { items, monthly, yearly: monthly * 12, monthlyIn, yearlyIn: monthlyIn * 12 };
 }
 
-function addFreq(dateStr, frequency) {
+function addMonthsSafe(dateStr, count) {
   const d = parseISO(dateStr);
-  if (frequency === 'wekelijks') d.setDate(d.getDate() + 7);
-  else if (frequency === 'jaarlijks') d.setFullYear(d.getFullYear() + 1);
-  else d.setMonth(d.getMonth() + 1);
+  const day = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + count);
+  d.setDate(Math.min(day, daysInMonth(d.getFullYear(), d.getMonth())));
   return isoDate(d);
+}
+
+function addFreq(dateStr, frequency) {
+  const freq = normalizeRecurrence(frequency, 'maandelijks');
+  if (freq === 'wekelijks') {
+    const d = parseISO(dateStr);
+    d.setDate(d.getDate() + 7);
+    return isoDate(d);
+  }
+  if (freq === 'jaarlijks') return addMonthsSafe(dateStr, 12);
+  if (freq === 'quarterly') return addMonthsSafe(dateStr, 3);
+  return addMonthsSafe(dateStr, 1);
 }
 
 export function advanceRecurring(item) {
@@ -831,10 +1061,17 @@ export function monthForecast(state, month = state.month, today = new Date()) {
   if (!salaryBooked && !salaryUpcoming && salaryHint > 0 && month >= monthKey(today)) salaryIn = salaryHint;
   upIn += salaryIn;
   const expenseCats = scopedState(state).categories.filter((c) => c.kind === 'uitgave');
-  const remainingBudget = expenseCats.reduce((s, c) => s + Math.max(0, (Number(c.budget) || 0) - (totals.byCat[c.id] || 0)), 0);
+  const remainingBudget = expenseCats.reduce((s, c) => {
+    const limit = categoryMonthlyLimit(c);
+    if (limit == null) return s;
+    return s + Math.max(0, limit - (totals.byCat[c.id] || 0));
+  }, 0);
+  const unlimitedSpent = expenseCats.reduce((s, c) => (
+    categoryMonthlyLimit(c) == null ? s + (totals.byCat[c.id] || 0) : s
+  ), 0);
   const expectedNet = totals.net + upIn - upOut;
   const conservativeNet = expectedNet - remainingBudget;
-  return { totals, upcoming, upIn, upOut, remainingBudget, expectedNet, conservativeNet, salaryIn, salaryBooked };
+  return { totals, upcoming, upIn, upOut, remainingBudget, unlimitedSpent, expectedNet, conservativeNet, salaryIn, salaryBooked };
 }
 
 function splitBtw(amount, rate, include) {
@@ -849,15 +1086,13 @@ function splitBtw(amount, rate, include) {
   return { net: gross, btw, gross: gross + btw };
 }
 
-export function taxReserve(state, month = state.month) {
-  const zakelijk = { ...state, scope: 'zakelijk' };
-  const rows = monthTransactions(zakelijk, month);
+export function taxReserveFromRows(state, rows) {
   const include = state.settings.amountsIncludeBtw !== false;
   let incomeNet = 0;
   let expenseNet = 0;
   let btwOut = 0;
   let btwIn = 0;
-  for (const tx of rows) {
+  for (const tx of rows || []) {
     const s = splitBtw(tx.amount, tx.btwRate, include);
     if (tx.type === 'inkomst') { incomeNet += s.net; btwOut += s.btw; }
     else { expenseNet += s.net; btwIn += s.btw; }
@@ -869,6 +1104,16 @@ export function taxReserve(state, month = state.month) {
     incomeNet, expenseNet, btwOut, btwIn, btwReserve, profit, taxReserve: taxReserveAmt,
     netAfter: profit - btwReserve - taxReserveAmt
   };
+}
+
+export function taxReserve(state, month = state.month) {
+  const zakelijk = { ...state, scope: 'zakelijk' };
+  return taxReserveFromRows(state, monthTransactions(zakelijk, month));
+}
+
+export function periodTaxReserve(state, period = {}) {
+  const zakelijk = { ...state, scope: 'zakelijk' };
+  return taxReserveFromRows(state, periodTransactions(zakelijk, period));
 }
 
 export function netWorth(state) {
@@ -886,15 +1131,149 @@ export function exportJSON(state) {
   return JSON.stringify({ app: 'thp-finance', exportedAt: new Date().toISOString(), data: state }, null, 2);
 }
 
+function csvEscape(value) {
+  return '"' + String(value ?? '').replace(/"/g, '""') + '"';
+}
+
+function csvLine(cells) {
+  return cells.map(csvEscape).join(';');
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i++; }
+        else quoted = false;
+      } else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ';') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell.length || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => String(c).trim()));
+}
+
 export function exportCSV(state) {
   const header = ['id', 'type', 'bedrag', 'categorie', 'omschrijving', 'datum', 'terugkerend', 'scope', 'btw', 'notitie'];
   const lines = [header.join(';')];
   for (const tx of state.transactions) {
     const cat = categoryById(state, tx.categoryId);
     const cells = [tx.id, tx.type, String(tx.amount).replace('.', ','), cat ? cat.name : '', tx.description, tx.date, tx.recurrence || 'eenmalig', tx.scope || 'prive', tx.btwRate || 0, tx.note || ''];
-    lines.push(cells.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(';'));
+    lines.push(csvLine(cells));
   }
   return lines.join('\n');
+}
+
+export function exportBudgetCSV(state) {
+  syncBudgetRows(state);
+  const header = ['id', 'categorie', 'scope', 'maandlimiet'];
+  const lines = [header.join(';')];
+  for (const b of state.budgets || []) {
+    const limit = parseMonthlyLimit(b.monthly_limit !== undefined ? b.monthly_limit : b.monthlyLimit, 0);
+    lines.push(csvLine([
+      b.id,
+      b.category,
+      b.scope || 'prive',
+      limit == null ? 'Geen limiet' : String(limit).replace('.', ',')
+    ]));
+  }
+  return lines.join('\n');
+}
+
+export function importBudgetCSV(state, text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return 0;
+  const header = rows[0].map((h) => String(h || '').trim().toLowerCase());
+  const catIdx = header.findIndex((h) => h === 'categorie' || h === 'category');
+  const scopeIdx = header.findIndex((h) => h === 'scope');
+  const limitIdx = header.findIndex((h) => h === 'maandlimiet' || h === 'monthly_limit' || h === 'monthlylimit' || h === 'limiet');
+  if (catIdx < 0 || limitIdx < 0) return 0;
+  let updated = 0;
+  for (const row of rows.slice(1)) {
+    const name = String(row[catIdx] || '').trim();
+    if (!name) continue;
+    const scope = String(scopeIdx >= 0 ? row[scopeIdx] : 'prive').trim() === 'zakelijk' ? 'zakelijk' : 'prive';
+    const limit = parseMonthlyLimit(row[limitIdx], 0);
+    let cat = state.categories.find((c) => c.kind === 'uitgave' && c.name === name && (c.scope || 'prive') === scope)
+      || state.categories.find((c) => c.kind === 'uitgave' && c.name === name);
+    if (!cat) {
+      cat = { id: uid(), name, kind: 'uitgave', budget: limit, monthlyLimit: limit, scope };
+      state.categories.push(cat);
+    } else setCategoryLimit(cat, limit);
+    updated++;
+  }
+  syncBudgetRows(state);
+  return updated;
+}
+
+export function looksLikeBudgetCSV(text) {
+  const first = String(text || '').split(/\r?\n/)[0] || '';
+  return /maandlimiet|monthly_limit|monthlylimit/i.test(first) && /categorie|category/i.test(first);
+}
+
+export function looksLikeTxCSV(text) {
+  const first = String(text || '').split(/\r?\n/)[0] || '';
+  return /terugkerend|recurrence|recurring/i.test(first) && /omschrijving|description/i.test(first);
+}
+
+export function importTxCSV(state, text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return 0;
+  const header = rows[0].map((h) => String(h || '').trim().toLowerCase());
+  const idx = (names) => header.findIndex((h) => names.includes(h));
+  const idIdx = idx(['id']);
+  const typeIdx = idx(['type']);
+  const amountIdx = idx(['bedrag', 'amount']);
+  const catIdx = idx(['categorie', 'category']);
+  const descIdx = idx(['omschrijving', 'description']);
+  const dateIdx = idx(['datum', 'date']);
+  const recIdx = idx(['terugkerend', 'recurrence', 'recurring']);
+  const scopeIdx = idx(['scope']);
+  const btwIdx = idx(['btw', 'vat', 'vat_rate']);
+  const noteIdx = idx(['notitie', 'note']);
+  if (amountIdx < 0 || descIdx < 0 || dateIdx < 0) return 0;
+  let updated = 0;
+  for (const row of rows.slice(1)) {
+    const description = String(row[descIdx] || '').trim();
+    const date = String(row[dateIdx] || '').slice(0, 10);
+    const amount = Number(String(row[amountIdx] || '').replace(',', '.')) || 0;
+    if (!description || !date || !(amount > 0)) continue;
+    const catName = String(catIdx >= 0 ? row[catIdx] : 'Overig').trim() || 'Overig';
+    const type = String(typeIdx >= 0 ? row[typeIdx] : 'uitgave').trim() === 'inkomst' ? 'inkomst' : 'uitgave';
+    let cat = state.categories.find((c) => c.kind === type && c.name === catName)
+      || state.categories.find((c) => c.name === catName);
+    if (!cat) {
+      cat = { id: uid(), name: catName, kind: type, budget: type === 'uitgave' ? 0 : 0, monthlyLimit: 0, scope: 'prive' };
+      state.categories.push(cat);
+    }
+    const payload = {
+      type,
+      amount,
+      categoryId: cat.id,
+      category: cat.name,
+      description,
+      date,
+      recurrence: normalizeRecurrence(recIdx >= 0 ? row[recIdx] : 'eenmalig'),
+      note: noteIdx >= 0 ? String(row[noteIdx] || '') : '',
+      scope: String(scopeIdx >= 0 ? row[scopeIdx] : 'prive').trim() === 'zakelijk' ? 'zakelijk' : 'prive',
+      btwRate: Number(String(btwIdx >= 0 ? row[btwIdx] : 0).replace(',', '.')) || 0,
+      accountId: null
+    };
+    const id = idIdx >= 0 ? String(row[idIdx] || '') : '';
+    const existing = id ? state.transactions.find((tx) => tx.id === id) : null;
+    if (existing) Object.assign(existing, payload);
+    else state.transactions.unshift({ id: isUuid(id) ? id : uid(), recurringId: null, ...payload });
+    updated++;
+  }
+  return updated;
 }
 
 export function exportSalaryCSV(state) {
