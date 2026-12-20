@@ -36,7 +36,7 @@ create table if not exists public.finance_budgets (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   category text not null,
   scope text not null default 'prive',
-  monthly_limit numeric not null default 0,
+  monthly_limit numeric(14,2) null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

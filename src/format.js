@@ -55,6 +55,25 @@ export function monthLabel(key) {
   return MONTHS[month] + ' ' + year;
 }
 
+export function quarterOf(key) {
+  const { year, month } = parseMonth(key);
+  return { year, quarter: Math.floor(month / 3) + 1 };
+}
+
+export function quarterLabel(year, quarter) {
+  return 'Q' + quarter + ' ' + year;
+}
+
+export function shiftQuarter(year, quarter, delta) {
+  const idx = (Number(year) * 4 + (Number(quarter) - 1)) + Number(delta || 0);
+  return { year: Math.floor(idx / 4), quarter: (idx % 4 + 4) % 4 + 1 };
+}
+
+export function quarterMonths(year, quarter) {
+  const start = (Number(quarter) - 1) * 3 + 1;
+  return [0, 1, 2].map((i) => year + '-' + String(start + i).padStart(2, '0'));
+}
+
 export function isoDate(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }

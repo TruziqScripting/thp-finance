@@ -2,7 +2,7 @@
   "name": "thp-finance",
   "private": true,
   "version": "1.0.0",
-  "description": "THP Finance — persoonlijke en THP-financiën, in de THP-stijl.",
+  "description": "THP Finance — persoonlijke financiën, in de THP-stijl.",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4173",

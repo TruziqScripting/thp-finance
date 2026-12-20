@@ -1,11 +1,15 @@
 # THP Finance
 
-Persoonlijke en THP-financiën, in dezelfde compacte THP-stijl als **THP Members**.
+Persoonlijke financiën, in dezelfde compacte THP-stijl als **THP Members**.
 
 - Vanilla JS + Vite, PWA (`manifest.webmanifest`)
 - Clash Display + Urbanist, strikt monochroom, licht/donker
 - Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Salaris zit onder Overzicht (sub-tab + snelkoppeling)
-- Privé / Zakelijk THP, vaste lasten, vermogen, maandprognose, BTW-reserve
+- Vaste lasten, vermogen, maandprognose en salaris
+- Budgetten met maandlimiet of **zonder maandlimiet** (tracking zonder plafond)
+- Transacties per maand, kwartaal, jaar of alles; herhaling ook **per kwartaal**
+- Herhalende transacties verschijnen automatisch onder Budget → Vaste lasten
+- Doelen zijn een totaaldoel: gespaard, totaal, nog te gaan en voortgang, met categoriekeuze en filter
 - Rekeningen, transacties, salaris, budget, vaste lasten en doelen zijn aan elkaar gekoppeld
 - Lokaal bruikbaar zonder login; optioneel inloggen met hetzelfde THP-account als THP OS / THP Members
 
@@ -30,4 +34,4 @@ Het live schema staat ter documentatie in `supabase/migrations/20261220_thp_fina
 
 ## Data
 
-Bij het eerste bezoek laadt de app voorbeelddata voor december 2026, inclusief Nederlandse loonstroken. Via Instellingen kun je thema wisselen, JSON/CSV exporteren (ook het salarisoverzicht), een back-up importeren, voorbeelddata laden of de app legen.
+Bij het eerste bezoek laadt de app voorbeelddata voor december 2026, inclusief Nederlandse loonstroken. Via Instellingen kun je thema wisselen, JSON/CSV exporteren (transacties, budgetten en salaris), een back-up importeren, voorbeelddata laden of de app legen. Een budget zonder maandlimiet staat in JSON als `null` en in CSV als `Geen limiet`.
