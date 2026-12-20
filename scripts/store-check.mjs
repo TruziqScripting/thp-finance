@@ -5,7 +5,7 @@ import {
   importBudgetCSV, importGoalsCSV, importTxCSV, monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, occurrencesInMonth,
   normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
   storedTransactions, storedOutsidePeriod, categoryReservedMonthly, similarRecurring,
-  emptyState, rebuildCategories, removeCategory, removeTransaction, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
+  emptyState, rebuildCategories, removeCategory, removeTransaction, saveRecurring, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
   syncRepeatingTransactions, freeToSpend, monthCalendarEvents, upcomingAnnualRenewals,
   yearTrend, applyIncomeSplit, previewIncomeSplit, suggestedSplitAmount, remainingWeeksInMonth
 } from '../src/store.js';
@@ -425,7 +425,7 @@ checks.push(
   ['annual renewals include yearly and quarterly posts', renewals.some((r) => r.name === 'Domein + hosting THP' && r.frequency === 'jaarlijks') && renewals.some((r) => r.name === 'Aansprakelijkheidsverzekering' && r.frequency === 'quarterly')],
   ['year trend december matches month totals', trendDec && trendDec.income === decTotals.income && trendDec.expense === decTotals.expense && trendDec.net === decTotals.net],
   ['year trend totals match month sums', Math.abs(trend2026.totalIn - trend2026.months.reduce((s, m) => s + m.income, 0)) < 0.001 && Math.abs(trend2026.net - (trend2026.totalIn - trend2026.totalOut)) < 0.001],
-  ['year trend skips synthetic future january', trendJan2027.income === 0 && trendJan2027.expense === 0 && trendJan2027.rows === 0],
+  ['year trend future january matches month totals', trendJan2027.income === monthTotals(featureSeed, '2027-01').income && trendJan2027.expense === monthTotals(featureSeed, '2027-01').expense && trendJan2027.net === monthTotals(featureSeed, '2027-01').net],
   ['year trend exposes average save rate and monthly average', Number.isFinite(trend2026.avgSaveRate) && Number.isFinite(trend2026.avgPerMonth)],
   ['split preview converts percent and euro pots', splitPreview.allocated === 450 && splitPreview.remaining === 1550 && splitPreview.pots[0].euro === 200],
   ['split apply credits goal without expense inflation', !!splitApplied && splitGoal.current === splitGoalBefore + 200 && monthTotals(splitSeed, '2026-12').expense === splitExpenseBefore],
@@ -453,8 +453,9 @@ const sameYearFuture = yearTrend(seedState(), 2026, { today: novToday, includeFo
 const sameYearActual = yearTrend(seedState(), 2026, { today: novToday, includeForecast: false });
 const decAsFuture = sameYearFuture.months.find((m) => m.month === '2026-12');
 const decAsFutureActual = sameYearActual.months.find((m) => m.month === '2026-12');
-const forecast2027 = yearTrend(seedState(), 2027, { today: forecastToday, includeForecast: true });
-const actual2027 = yearTrend(seedState(), 2027, { today: forecastToday, includeForecast: false });
+const forecast2027Seed = seedState();
+const forecast2027 = yearTrend(forecast2027Seed, 2027, { today: forecastToday, includeForecast: true });
+const actual2027 = yearTrend(forecast2027Seed, 2027, { today: forecastToday, includeForecast: false });
 const jan2027 = forecast2027.months.find((m) => m.month === '2027-01');
 const mar2027 = forecast2027.months.find((m) => m.month === '2027-03');
 const apr2027 = forecast2027.months.find((m) => m.month === '2027-04');
@@ -478,14 +479,71 @@ checks.push(
   ['year trend past november stays actual without projection', forecastNov.income === actualNov.income && forecastNov.expense === actualNov.expense && forecastNov.projectedIncome === 0 && forecastNov.projectedExpense === 0 && forecastNov.isForecast === false],
   ['year trend booking insurance removes december projection', bookedForecastDec.projectedExpense === 0 && bookedForecastDec.expense === bookedActualDec.expense && bookedForecastDec.forecastPartial === false],
   ['year trend future december in same year uses stored plus planned posts', decAsFuture.actualIncome === decAsFutureActual.income && decAsFuture.projectedExpense >= 148.5 && decAsFuture.isForecast === true && decAsFuture.income >= decAsFutureActual.income],
-  ['year trend actual 2027 stays empty without stored rows', actual2027.months.every((m) => m.income === 0 && m.expense === 0 && m.rows === 0)],
-  ['year trend 2027 january forecasts salary rent and monthly posts', jan2027.projectedIncome === 3250 && Math.abs(jan2027.projectedExpense - (monthlyOut2027 + 45)) < 0.001 && jan2027.isForecast === true],
-  ['year trend 2027 march includes yearly domain hosting', Math.abs(mar2027.projectedExpense - (monthlyOut2027 + 96)) < 0.001],
-  ['year trend 2027 april includes quarterly insurance', Math.abs(apr2027.projectedExpense - (monthlyOut2027 + 45)) < 0.001],
-  ['year trend 2027 february skips quarterly and yearly posts', Math.abs(feb2027.projectedExpense - monthlyOut2027) < 0.001 && feb2027.projectedIncome === 3250],
+  ['year trend actual 2027 matches month totals', actual2027.months.every((m) => {
+    const totals = monthTotals(forecast2027Seed, m.month);
+    return m.income === totals.income && m.expense === totals.expense && m.net === totals.net;
+  })],
+  ['year trend 2027 january keeps repeating posts in actual and adds only unbooked insurance', jan2027.actualIncome === 3250 && jan2027.projectedIncome === 0 && Math.abs(jan2027.actualExpense - 1277.97) < 0.001 && Math.abs(jan2027.projectedExpense - 148.5) < 0.001 && Math.abs(jan2027.expense - (1277.97 + 148.5)) < 0.001 && jan2027.isForecast === true],
+  ['year trend 2027 march includes yearly domain hosting', Math.abs(mar2027.actualExpense - 1232.97) < 0.001 && Math.abs(mar2027.projectedExpense - (148.5 + 96)) < 0.001 && Math.abs(mar2027.expense - (monthlyOut2027 + 96)) < 0.001],
+  ['year trend 2027 april includes quarterly insurance once', Math.abs(apr2027.actualExpense - 1277.97) < 0.001 && Math.abs(apr2027.projectedExpense - 148.5) < 0.001 && Math.abs(apr2027.expense - (monthlyOut2027 + 45)) < 0.001],
+  ['year trend 2027 february skips quarterly and yearly posts', Math.abs(feb2027.actualExpense - 1232.97) < 0.001 && Math.abs(feb2027.projectedExpense - 148.5) < 0.001 && Math.abs(feb2027.expense - monthlyOut2027) < 0.001 && feb2027.projectedIncome === 0 && feb2027.actualIncome === 3250],
   ['year trend 2027 booked salary is not double counted', janAfterBook.actualIncome === 3250 && janAfterBook.projectedIncome === 0 && janAfterBook.income === 3250],
   ['year trend forecast kpis follow projected months', forecast2027.totalIncome === forecast2027.months.reduce((s, m) => s + m.income, 0) && forecast2027.activeMonths === 12 && Number.isFinite(forecast2027.avgPerMonth) && forecast2027.savingsRate === forecast2027.avgSaveRate],
   ['year trend keeps date argument compatible', yearTrend(forecastSeed, 2026, forecastToday).net === actual2026.net]
+);
+
+const alignToday = new Date('2026-12-20');
+const alignState = emptyState();
+alignState.month = '2026-12';
+const alignSalaris = alignState.categories.find((c) => c.name === 'Salaris' && c.kind === 'inkomst');
+const alignOverigInkomen = alignState.categories.find((c) => c.name === 'Overig inkomen' && c.kind === 'inkomst');
+const alignWonen = alignState.categories.find((c) => c.name === 'Wonen' && c.kind === 'uitgave');
+const alignVervoer = alignState.categories.find((c) => c.name === 'Vervoer' && c.kind === 'uitgave');
+const alignOverig = alignState.categories.find((c) => c.name === 'Overig' && c.kind === 'uitgave');
+saveTransaction(alignState, {
+  type: 'inkomst', amount: 2800, categoryId: alignSalaris.id, category: 'Salaris',
+  description: 'Werk', date: '2026-12-24', recurrence: 'maandelijks', note: '',
+  scope: 'prive', btwRate: 0, accountId: null
+});
+saveTransaction(alignState, {
+  type: 'inkomst', amount: 120, categoryId: alignOverigInkomen.id, category: 'Overig inkomen',
+  description: 'Zorgtoeslag', date: '2026-12-20', recurrence: 'maandelijks', note: '',
+  scope: 'prive', btwRate: 0, accountId: null
+});
+saveTransaction(alignState, {
+  type: 'uitgave', amount: 145, categoryId: alignOverig.id, category: 'Overig',
+  description: 'CZ Zorg', date: '2026-12-01', recurrence: 'maandelijks', note: '',
+  scope: 'prive', btwRate: 0, accountId: null
+});
+saveTransaction(alignState, {
+  type: 'uitgave', amount: 62, categoryId: alignVervoer.id, category: 'Vervoer',
+  description: 'AllianzDirect', date: '2026-12-03', recurrence: 'maandelijks', note: '',
+  scope: 'prive', btwRate: 0, accountId: null
+});
+saveRecurring(alignState, {
+  name: 'Auto Tanken', amount: 80, type: 'uitgave', categoryId: alignVervoer.id, category: 'Vervoer',
+  frequency: 'maandelijks', nextDate: '2027-01-10', scope: 'prive', btwRate: 0, active: true, note: ''
+});
+const alignMonths = ['2026-12', '2027-01', '2027-02'];
+const alignActualMatches = alignMonths.every((month) => {
+  const year = Number(month.slice(0, 4));
+  const row = yearTrend(alignState, year, { today: alignToday, includeForecast: false }).months.find((m) => m.month === month);
+  const totals = monthTotals(alignState, month);
+  const saveRate = totals.income ? Math.round((totals.net / totals.income) * 100) : 0;
+  return row && row.income === totals.income && row.expense === totals.expense && row.net === totals.net && row.saveRate === saveRate;
+});
+const alignJanTotals = monthTotals(alignState, '2027-01');
+const alignJanForecast = yearTrend(alignState, 2027, { today: alignToday, includeForecast: true }).months.find((m) => m.month === '2027-01');
+const alignJanActual = yearTrend(alignState, 2027, { today: alignToday, includeForecast: false }).months.find((m) => m.month === '2027-01');
+const alignRepeatingCovered = ['Werk', 'Zorgtoeslag', 'CZ Zorg', 'AllianzDirect'].every((name) => alignJanTotals.rows.some((row) => row.description === name));
+const alignHasAutoTankenTx = alignJanTotals.rows.some((row) => row.description === 'Auto Tanken');
+const alignHasAutoTankenRec = alignState.recurring.some((rec) => rec.name === 'Auto Tanken');
+
+checks.push(
+  ['year trend actual matches month totals for current and future months', alignActualMatches],
+  ['year trend actual 2027 january includes repeating salary and insurance', alignJanActual.income === 2920 && alignJanActual.expense === 207 && alignRepeatingCovered && !alignHasAutoTankenTx],
+  ['year trend forecast 2027 does not double count repeating posts already in month totals', alignJanForecast.actualIncome === alignJanTotals.income && alignJanForecast.actualExpense === alignJanTotals.expense && alignJanForecast.projectedIncome === 0 && Math.abs(alignJanForecast.projectedExpense - 80) < 0.001],
+  ['year trend forecast 2027 adds recurring-only Auto Tanken once', alignHasAutoTankenRec && Math.abs(alignJanForecast.income - alignJanTotals.income) < 0.001 && Math.abs(alignJanForecast.expense - (alignJanTotals.expense + 80)) < 0.001]
 );
 
 const expenseCatNames = (rows) => (rows || []).filter((c) => c.kind === 'uitgave').map((c) => c.name);
