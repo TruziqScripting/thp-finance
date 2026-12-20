@@ -280,8 +280,13 @@ button.kpi-hero__cell:active{transform:scale(.995);border-color:var(--line-stron
 .pill-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .tx-amt{font-variant-numeric:tabular-nums}
 .acc-card,.rec-card{padding:14px 16px;margin-bottom:8px}
-.acc-acts,.goal-acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-.acc-acts .btn,.goal-acts .btn{min-height:40px}
+.acc-acts,.goal-acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:8px;margin-top:12px;align-items:stretch}
+.goal .goal-acts:has(> :nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}
+.acc-acts .btn,.goal-acts .btn{min-height:40px;width:100%;padding:0 10px;font-size:13.5px}
+@media (min-width:700px){
+  .acc-acts,.goal-acts,.goal .goal-acts:has(> :nth-child(3)){display:flex;flex-wrap:wrap}
+  .acc-acts .btn,.goal-acts .btn{width:auto;flex:0 1 auto;min-width:108px}
+}
 .acc-top,.rec-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 .acc-top b,.rec-top b{font-weight:650}
 .acc-bal{font-family:var(--display);font-size:22px;font-weight:600;letter-spacing:-.03em}
