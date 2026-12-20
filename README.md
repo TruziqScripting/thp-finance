@@ -5,7 +5,8 @@ Persoonlijke en THP-financiën, in dezelfde compacte THP-stijl als **THP Members
 - Vanilla JS + Vite, PWA (`manifest.webmanifest`)
 - Clash Display + Urbanist, strikt monochroom, licht/donker
 - Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Salaris zit onder Overzicht (sub-tab + snelkoppeling)
-- Privé / Zakelijk, vaste lasten, vermogen, maandprognose, BTW-reserve
+- Privé / Zakelijk THP, vaste lasten, vermogen, maandprognose, BTW-reserve
+- Rekeningen, transacties, salaris, budget, vaste lasten en doelen zijn aan elkaar gekoppeld
 - Lokaal bruikbaar zonder login; optioneel inloggen met hetzelfde THP-account als THP OS / THP Members
 
 ## Starten

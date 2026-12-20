@@ -1,7 +1,9 @@
 import { isUuid, euro, parseAmount } from '../src/format.js';
 import {
-  bookSalaryAsIncome, exportSalaryCSV, filterSalaries, monthForecast, monthTotals, netWorth,
-  occurrencesInMonth, salaryChartMonths, salaryKpis, seedState, taxReserve
+  bookRecurringThisMonth, bookSalaryAsIncome, depositToGoal, exportSalaryCSV,
+  filterSalaries, goalMonthlyNeed, monthForecast, monthTotals, netWorth, occurrencesInMonth,
+  recurringBookedInMonth, removeTransaction, salaryChartMonths, salaryKpis, saveTransaction,
+  seedState, taxReserve
 } from '../src/store.js';
 
 const state = seedState();
@@ -21,9 +23,25 @@ const priveKpis = salaryKpis(state, '2026', 'prive');
 const chart = salaryChartMonths(state, '2026', 'alles');
 const newest = filterSalaries(state, { year: '2026' })[0];
 const unbooked = state.salaries.find((s) => s.payMonth === '2026-10' && s.scope === 'prive');
-const booked = bookSalaryAsIncome(state, unbooked);
-const bookedAgain = bookSalaryAsIncome(state, unbooked);
+const payAccount = state.accounts.find((a) => a.type === 'betaal');
+const beforeBal = payAccount.balance;
+const booked = bookSalaryAsIncome(state, unbooked, payAccount.id);
+const bookedAgain = bookSalaryAsIncome(state, unbooked, payAccount.id);
+const afterBook = payAccount.balance;
+removeTransaction(state, booked.id);
+const afterUndo = payAccount.balance;
+const rent = state.recurring.find((r) => r.name === 'Zorgverzekering');
+const rentTx = bookRecurringThisMonth(state, rent, '2026-12');
+const rentAgain = bookRecurringThisMonth(state, rent, '2026-12');
+const goal = state.goals.find((g) => g.title === 'Noodbuffer');
+const need = goalMonthlyNeed(goal, new Date('2026-12-20'));
+const deposited = depositToGoal(state, goal, 50, { recordTx: true, accountId: payAccount.id });
 const csv = exportSalaryCSV(state);
+saveTransaction(state, {
+  type: 'uitgave', amount: 10, categoryId: state.categories.find((c) => c.name === 'Overig').id,
+  category: 'Overig', description: 'Saldo-check', date: '2026-12-20', recurrence: 'eenmalig',
+  note: '', scope: 'prive', btwRate: 0, accountId: payAccount.id
+});
 
 const checks = [
   ['euro format', euro(1250) === '€\u00a01.250,00' || euro(1250).includes('1.250,00')],
@@ -46,6 +64,12 @@ const checks = [
   ['salary chart has 12 months', chart.length === 12 && chart[4].gross > chart[0].gross],
   ['holiday allowance in may', state.salaries.some((s) => s.payMonth === '2026-05' && s.holidayAllowance > 3000)],
   ['book salary once', !!booked && booked.type === 'inkomst' && booked.category === 'Salaris' && !bookedAgain],
+  ['salary booking updates balance', Math.abs(afterBook - (beforeBal + booked.amount)) < 0.001],
+  ['deleting salary tx restores balance', Math.abs(afterUndo - beforeBal) < 0.001],
+  ['book recurring once', !!rentTx && !rentAgain && recurringBookedInMonth(state, rent, '2026-12')],
+  ['goal monthly need', need > 0],
+  ['goal deposit records tx', !!deposited && !!deposited.tx && goal.current >= 2450],
+  ['manual tx changes balance', payAccount.balance < afterUndo],
   ['salary csv header', csv.startsWith('"id";"werkgever"') || csv.startsWith('id;werkgever') || csv.includes('werkgever')]
 ];
 

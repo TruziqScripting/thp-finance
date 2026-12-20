@@ -1,11 +1,17 @@
 export const MONTHS = ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'];
 export const MONTHS_SHORT = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
 
+let displayCurrency = 'EUR';
+
+export function setDisplayCurrency(code) {
+  displayCurrency = code || 'EUR';
+}
+
 export function euro(n, digits = 2) {
   const v = Number(n) || 0;
   return new Intl.NumberFormat('nl-NL', {
     style: 'currency',
-    currency: 'EUR',
+    currency: displayCurrency,
     minimumFractionDigits: digits,
     maximumFractionDigits: digits
   }).format(v);

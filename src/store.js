@@ -1,4 +1,4 @@
-import { isUuid, isoDate, monthKey, parseISO, uid } from './format.js';
+import { isUuid, isoDate, monthKey, parseISO, shiftMonth, uid } from './format.js';
 
 export const STORE_KEY = 'thp-finance-v1';
 export const CONFIG_KEY = 'thp-finance-cloud';
@@ -13,7 +13,7 @@ export const RECUR = [
 export const SCOPES = [
   { id: 'alles', label: 'Alles' },
   { id: 'prive', label: 'Privé' },
-  { id: 'zakelijk', label: 'Zakelijk' }
+  { id: 'zakelijk', label: 'Zakelijk THP' }
 ];
 
 export const ACCOUNT_TYPES = [
@@ -65,7 +65,10 @@ export function defaultAccounts() {
 }
 
 export function defaultSettings() {
-  return { taxReservePct: 35, defaultVatRate: 21, amountsIncludeBtw: true, theme: 'system', currency: 'EUR' };
+  return {
+    taxReservePct: 35, defaultVatRate: 21, amountsIncludeBtw: true, theme: 'system', currency: 'EUR',
+    syncAccountBalances: true, monthStartDay: 1
+  };
 }
 
 function findCat(categories, name, kind) {
@@ -345,7 +348,8 @@ export function normalize(data) {
       scope: inferScope(tx, next.categories),
       btwRate: Number(tx.btwRate ?? tx.vat_rate) || 0,
       amount: Number(tx.amount) || 0,
-      recurrence: tx.recurrence || tx.recurring || 'eenmalig'
+      recurrence: tx.recurrence || tx.recurring || 'eenmalig',
+      recurringId: tx.recurringId || tx.recurring_id || null
     };
   });
   next.recurring = (Array.isArray(next.recurring) ? next.recurring : []).map((r) => {
@@ -358,7 +362,8 @@ export function normalize(data) {
       scope: inferScope(r, next.categories),
       active: r.active !== false,
       amount: Number(r.amount) || 0,
-      btwRate: Number(r.btwRate) || 0
+      btwRate: Number(r.btwRate) || 0,
+      accountId: r.accountId ? remap(r.accountId) : null
     };
   });
   next.budgets = (Array.isArray(next.budgets) ? next.budgets : []).map((b) => ({
@@ -405,6 +410,10 @@ export function normalize(data) {
   if (!Number.isFinite(next.settings.taxReservePct)) next.settings.taxReservePct = 35;
   next.settings.defaultVatRate = Number(next.settings.defaultVatRate ?? next.settings.default_vat_rate);
   if (!Number.isFinite(next.settings.defaultVatRate)) next.settings.defaultVatRate = 21;
+  next.settings.syncAccountBalances = next.settings.syncAccountBalances !== false;
+  next.settings.monthStartDay = Math.min(28, Math.max(1, Number(next.settings.monthStartDay) || 1));
+  next.settings.currency = next.settings.currency || 'EUR';
+  next.settings.amountsIncludeBtw = next.settings.amountsIncludeBtw !== false;
   next.month = next.month || monthKey();
   next.scope = ['alles', 'prive', 'zakelijk'].includes(next.scope) ? next.scope : 'alles';
   next.demo = !!next.demo;
@@ -495,7 +504,50 @@ export function salaryAlreadyBooked(state, salary) {
   return (state.salaries || []).some((s) => s.id !== salary.id && s.payMonth === salary.payMonth && s.employer === salary.employer && s.transactionId && state.transactions.some((t) => t.id === s.transactionId));
 }
 
-export function bookSalaryAsIncome(state, salary) {
+export function defaultAccountId(state, scope) {
+  const want = scope === 'zakelijk' ? 'zakelijk' : 'betaal';
+  const hit = state.accounts.find((a) => a.scope === (scope || 'prive') && a.type === want)
+    || state.accounts.find((a) => a.scope === (scope || 'prive'))
+    || null;
+  return hit ? hit.id : null;
+}
+
+export function applyTxToBalance(state, tx, factor = 1) {
+  if (!state.settings || state.settings.syncAccountBalances === false) return;
+  if (!tx || !tx.accountId) return;
+  const acc = state.accounts.find((a) => a.id === tx.accountId);
+  if (!acc) return;
+  const amount = (Number(tx.amount) || 0) * factor;
+  const income = tx.type === 'inkomst';
+  const delta = (acc.liability || acc.type === 'schuld')
+    ? (income ? -amount : amount)
+    : (income ? amount : -amount);
+  acc.balance = Math.round(((Number(acc.balance) || 0) + delta) * 100) / 100;
+}
+
+export function saveTransaction(state, payload, existing) {
+  if (existing) {
+    applyTxToBalance(state, existing, -1);
+    Object.assign(existing, payload);
+    applyTxToBalance(state, existing, 1);
+    return existing;
+  }
+  const tx = { id: uid(), recurringId: null, ...payload };
+  state.transactions.unshift(tx);
+  applyTxToBalance(state, tx, 1);
+  return tx;
+}
+
+export function removeTransaction(state, id) {
+  const tx = state.transactions.find((x) => x.id === id);
+  if (!tx) return null;
+  applyTxToBalance(state, tx, -1);
+  state.transactions = state.transactions.filter((x) => x.id !== id);
+  (state.salaries || []).forEach((sal) => { if (sal.transactionId === id) sal.transactionId = null; });
+  return tx;
+}
+
+export function bookSalaryAsIncome(state, salary, accountId) {
   if (!salary || salaryAlreadyBooked(state, salary)) return null;
   const amount = Number(salary.netAmount) || 0;
   if (!(amount > 0)) return null;
@@ -504,11 +556,7 @@ export function bookSalaryAsIncome(state, salary) {
     cat = { id: uid(), name: 'Salaris', kind: 'inkomst', budget: 0, scope: salary.scope || 'prive' };
     state.categories.push(cat);
   }
-  const account = state.accounts.find((a) => a.scope === (salary.scope || 'prive') && (salary.scope === 'zakelijk' ? a.type === 'zakelijk' : a.type === 'betaal'))
-    || state.accounts.find((a) => a.scope === (salary.scope || 'prive'))
-    || null;
-  const tx = {
-    id: uid(),
+  const tx = saveTransaction(state, {
     type: 'inkomst',
     amount,
     categoryId: cat.id,
@@ -519,12 +567,124 @@ export function bookSalaryAsIncome(state, salary) {
     note: salary.note || '',
     scope: salary.scope === 'zakelijk' ? 'zakelijk' : 'prive',
     btwRate: 0,
-    accountId: account ? account.id : null
-  };
-  state.transactions.unshift(tx);
+    accountId: accountId || defaultAccountId(state, salary.scope),
+    recurringId: null
+  });
   salary.transactionId = tx.id;
   salary.updatedAt = Date.now();
   return tx;
+}
+
+export function syncLinkedSalaryTx(state, salary, accountId) {
+  if (!salary || !salary.transactionId) return null;
+  const tx = state.transactions.find((t) => t.id === salary.transactionId);
+  if (!tx) {
+    salary.transactionId = null;
+    return null;
+  }
+  return saveTransaction(state, {
+    ...tx,
+    amount: Number(salary.netAmount) || 0,
+    date: salary.payDate || tx.date,
+    scope: salary.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+    description: 'Salaris ' + salary.payMonth + (salary.employer ? ' · ' + salary.employer : ''),
+    note: salary.note || '',
+    accountId: accountId || tx.accountId || defaultAccountId(state, salary.scope)
+  }, tx);
+}
+
+export function removeSalary(state, id, dropTx = true) {
+  const sal = (state.salaries || []).find((s) => s.id === id);
+  if (!sal) return;
+  if (dropTx && sal.transactionId) removeTransaction(state, sal.transactionId);
+  state.salaries = state.salaries.filter((s) => s.id !== id);
+}
+
+export function periodBounds(month, startDay = 1) {
+  const [y, m] = String(month || monthKey()).split('-').map(Number);
+  const day = Math.min(28, Math.max(1, Number(startDay) || 1));
+  if (day === 1) return { start: month + '-01', end: isoDate(new Date(y, m, 0)) };
+  return { start: isoDate(new Date(y, m - 1, day)), end: isoDate(new Date(y, m, day - 1)) };
+}
+
+export function recurringBookedInMonth(state, rec, month = state.month) {
+  if (!rec) return false;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  return (state.transactions || []).some((tx) => {
+    const dates = occurrencesInMonth(tx, month).concat(occurrencesInMonth(tx, shiftMonth(month, 1))).map((r) => r.occurrenceDate);
+    const inPeriod = dates.some((d) => d >= start && d <= end) || (tx.date >= start && tx.date <= end);
+    if (!inPeriod) return false;
+    if (tx.recurringId && tx.recurringId === rec.id) return true;
+    return tx.description === rec.name && Math.abs((Number(tx.amount) || 0) - (Number(rec.amount) || 0)) < 0.001;
+  });
+}
+
+export function bookRecurringThisMonth(state, rec, month = state.month) {
+  if (!rec || rec.active === false || recurringBookedInMonth(state, rec, month)) return null;
+  const { start, end } = periodBounds(month, state.settings && state.settings.monthStartDay);
+  const today = isoDate(new Date());
+  let date = rec.nextDate;
+  if (!date || date < start || date > end) date = today >= start && today <= end ? today : start;
+  const tx = saveTransaction(state, {
+    type: rec.type || 'uitgave',
+    amount: rec.amount,
+    categoryId: rec.categoryId,
+    category: rec.category,
+    description: rec.name,
+    date,
+    recurrence: 'eenmalig',
+    note: rec.note || '',
+    scope: rec.scope || 'prive',
+    btwRate: rec.btwRate || 0,
+    accountId: rec.accountId || defaultAccountId(state, rec.scope),
+    recurringId: rec.id
+  });
+  let guard = 0;
+  while (rec.nextDate && rec.nextDate <= end && guard++ < 24) advanceRecurring(rec);
+  return tx;
+}
+
+export function goalMonthlyNeed(goal, today = new Date()) {
+  const remain = Math.max(0, (Number(goal.target) || 0) - (Number(goal.current) || 0));
+  if (!remain) return 0;
+  if (!goal.deadline) return remain;
+  const end = parseISO(goal.deadline);
+  const days = Math.max(1, Math.ceil((end - today) / 86400000));
+  return Math.round((remain / Math.max(1, days / 30.44)) * 100) / 100;
+}
+
+export function depositToGoal(state, goal, amount, opts = {}) {
+  const n = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!(n > 0) || !goal) return null;
+  goal.current = Math.round(((Number(goal.current) || 0) + n) * 100) / 100;
+  if (goal.current >= goal.target) goal.completed = true;
+  if (!opts.recordTx) return { goal, tx: null };
+  let cat = state.categories.find((c) => c.kind === 'uitgave' && /spaar|doel/i.test(c.name))
+    || state.categories.find((c) => c.kind === 'uitgave' && c.name === 'Overig');
+  if (!cat) {
+    cat = { id: uid(), name: 'Sparen', kind: 'uitgave', budget: 0, scope: goal.scope || 'prive' };
+    state.categories.push(cat);
+  }
+  const sourceId = opts.accountId || defaultAccountId(state, goal.scope);
+  const tx = saveTransaction(state, {
+    type: 'uitgave',
+    amount: n,
+    categoryId: cat.id,
+    category: cat.name,
+    description: 'Storting · ' + goal.title,
+    date: isoDate(new Date()),
+    recurrence: 'eenmalig',
+    note: opts.note || '',
+    scope: goal.scope || 'prive',
+    btwRate: 0,
+    accountId: sourceId,
+    recurringId: null
+  });
+  if (opts.savingsAccountId && opts.savingsAccountId !== sourceId) {
+    const sav = state.accounts.find((a) => a.id === opts.savingsAccountId);
+    if (sav) sav.balance = Math.round(((Number(sav.balance) || 0) + n) * 100) / 100;
+  }
+  return { goal, tx };
 }
 
 function daysInMonth(year, month) {
@@ -569,8 +729,18 @@ export function occurrencesInMonth(tx, month) {
 }
 
 export function monthTransactions(state, month = state.month) {
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const { start, end } = periodBounds(month, startDay);
+  const months = startDay === 1 ? [month] : [month, shiftMonth(month, 1)];
+  const seen = new Set();
   return scopedState(state).transactions
-    .flatMap((tx) => occurrencesInMonth(tx, month))
+    .flatMap((tx) => months.flatMap((m) => occurrencesInMonth(tx, m)))
+    .filter((tx) => {
+      if (tx.occurrenceDate < start || tx.occurrenceDate > end) return false;
+      if (seen.has(tx.occurrenceId)) return false;
+      seen.add(tx.occurrenceId);
+      return true;
+    })
     .sort((a, b) => (a.occurrenceDate < b.occurrenceDate ? 1 : a.occurrenceDate > b.occurrenceDate ? -1 : 0));
 }
 
@@ -646,18 +816,25 @@ export function upcomingRecurring(state, month = state.month, today = new Date()
 
 export function monthForecast(state, month = state.month, today = new Date()) {
   const totals = monthTotals(state, month);
-  const upcoming = upcomingRecurring(state, month, today);
+  const upcoming = upcomingRecurring(state, month, today).filter((r) => !recurringBookedInMonth(state, r, month));
   let upIn = 0;
   let upOut = 0;
   for (const r of upcoming) {
     if (r.type === 'inkomst') upIn += r.amount;
     else upOut += r.amount;
   }
+  const salaryBooked = totals.rows.some((tx) => tx.type === 'inkomst' && (tx.category === 'Salaris' || /salaris/i.test(tx.description || '')));
+  const salaryUpcoming = upcoming.some((r) => r.type === 'inkomst' && /salaris/i.test(r.name || ''));
+  const kpis = salaryKpis(state, String(month).slice(0, 4), state.scope);
+  const salaryHint = kpis.last ? Number(kpis.last.netAmount) || 0 : Number(kpis.avgNet) || 0;
+  let salaryIn = 0;
+  if (!salaryBooked && !salaryUpcoming && salaryHint > 0 && month >= monthKey(today)) salaryIn = salaryHint;
+  upIn += salaryIn;
   const expenseCats = scopedState(state).categories.filter((c) => c.kind === 'uitgave');
   const remainingBudget = expenseCats.reduce((s, c) => s + Math.max(0, (Number(c.budget) || 0) - (totals.byCat[c.id] || 0)), 0);
   const expectedNet = totals.net + upIn - upOut;
   const conservativeNet = expectedNet - remainingBudget;
-  return { totals, upcoming, upIn, upOut, remainingBudget, expectedNet, conservativeNet };
+  return { totals, upcoming, upIn, upOut, remainingBudget, expectedNet, conservativeNet, salaryIn, salaryBooked };
 }
 
 function splitBtw(amount, rate, include) {

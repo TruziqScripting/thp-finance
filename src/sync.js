@@ -356,12 +356,14 @@ export async function pullState(localState) {
     const transactions = (txs.data || []).map((t) => ({
       id: t.id, type: t.type, amount: num(t.amount), category: t.category, description: t.description,
       date: dateOnly(t.date), recurrence: t.recurring || 'eenmalig', note: t.note || '',
-      scope: t.scope, btwRate: num(t.vat_rate), accountId: t.account_id || null
+      scope: t.scope, btwRate: num(t.vat_rate), accountId: t.account_id || null,
+      recurringId: ((localState && localState.transactions) || []).find((x) => x.id === t.id)?.recurringId || null
     }));
     const recurring = (recs.data || []).map((r) => ({
       id: r.id, name: r.name, amount: num(r.amount), type: r.type, category: r.category,
       frequency: r.frequency, nextDate: dateOnly(r.next_date), scope: r.scope,
-      active: r.active !== false, note: r.note || ''
+      active: r.active !== false, note: r.note || '',
+      accountId: ((localState && localState.recurring) || []).find((x) => x.id === r.id)?.accountId || null
     }));
     const categories = rebuildCategories(transactions, recurring, budgets);
     const localNotes = (localState && localState.notes) || [];
@@ -373,6 +375,8 @@ export async function pullState(localState) {
         taxReservePct: settings.data ? num(settings.data.tax_reserve_rate) : 35,
         defaultVatRate: settings.data ? num(settings.data.default_vat_rate) : 21,
         amountsIncludeBtw: localState && localState.settings ? localState.settings.amountsIncludeBtw !== false : true,
+        syncAccountBalances: localState && localState.settings ? localState.settings.syncAccountBalances !== false : true,
+        monthStartDay: localState && localState.settings ? localState.settings.monthStartDay || 1 : 1,
         theme: settings.data ? settings.data.theme : 'system',
         currency: settings.data ? settings.data.currency : 'EUR'
       },
