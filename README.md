@@ -4,8 +4,9 @@ Persoonlijke financiën, in dezelfde compacte THP-stijl als **THP Members**.
 
 - Vanilla JS + Vite, PWA (`manifest.webmanifest`)
 - Clash Display + Urbanist, strikt monochroom, licht/donker
-- Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Vermogen zit onder Overzicht
-- Vaste lasten, vermogen en maandprognose
+- Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Vermogen en Trends zitten onder Overzicht
+- Vaste lasten, vermogen, maandprognose, vrij besteedbaar bedrag en afschrijfkalender
+- Inkomen verdelen over doelen en spaarrekening (potjes), met bewaarde preset in lokale instellingen
 - Budgetten met maandlimiet of **zonder maandlimiet** (tracking zonder plafond)
 - Transacties per maand, kwartaal, jaar of alles; herhaling ook **per kwartaal**
 - Herhalende transacties verschijnen automatisch onder Budget → Vaste lasten
