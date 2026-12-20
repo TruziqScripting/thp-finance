@@ -10,7 +10,7 @@ import {
   periodTransactions, previewIncomeSplit, recurLabel, recurringBookedInMonth, recurringBudgetImpact, recurringTotals, removeTransaction,
   similarRecurring, storedOutsidePeriod, storedTransactions, suggestedSplitAmount, totalsFromRows, upcomingAnnualRenewals, yearTrend,
   saveRecurring, saveState, saveTransaction,
-  scopedState, seedState, setCategoryLimit, removeRecurring, syncBudgetRows, syncRepeatingTransactions
+  scopedState, seedState, setCategoryLimit, removeCategory, removeRecurring, syncBudgetRows, syncRepeatingTransactions
 } from './store.js';
 import {
   getSyncState, initSync, markPendingUpload, onSync, pullState, pushState, schedulePush,
@@ -1697,7 +1697,7 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.delCat) {
     const c = categoryById(state, t.dataset.delCat);
     if (await ui.confirm({ title: 'Categorie verwijderen?', message: c.name + ' verdwijnt. Bestaande transacties blijven staan.', confirm: 'Verwijderen', danger: true })) {
-      state.categories = state.categories.filter((x) => x.id !== c.id);
+      removeCategory(state, c.id);
       persist(); if (t.closest('.sheet form')) closeSheet(); render(); toast('Categorie verwijderd');
     }
     return;

@@ -5,7 +5,7 @@ import {
   importBudgetCSV, importGoalsCSV, importTxCSV, monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, occurrencesInMonth,
   normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
   storedTransactions, storedOutsidePeriod, categoryReservedMonthly, similarRecurring,
-  removeTransaction, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
+  emptyState, rebuildCategories, removeCategory, removeTransaction, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
   syncRepeatingTransactions, freeToSpend, monthCalendarEvents, upcomingAnnualRenewals,
   yearTrend, applyIncomeSplit, previewIncomeSplit, suggestedSplitAmount, remainingWeeksInMonth
 } from '../src/store.js';
@@ -486,6 +486,87 @@ checks.push(
   ['year trend 2027 booked salary is not double counted', janAfterBook.actualIncome === 3250 && janAfterBook.projectedIncome === 0 && janAfterBook.income === 3250],
   ['year trend forecast kpis follow projected months', forecast2027.totalIncome === forecast2027.months.reduce((s, m) => s + m.income, 0) && forecast2027.activeMonths === 12 && Number.isFinite(forecast2027.avgPerMonth) && forecast2027.savingsRate === forecast2027.avgSaveRate],
   ['year trend keeps date argument compatible', yearTrend(forecastSeed, 2026, forecastToday).net === actual2026.net]
+);
+
+const expenseCatNames = (rows) => (rows || []).filter((c) => c.kind === 'uitgave').map((c) => c.name);
+const incomeCatNames = (rows) => (rows || []).filter((c) => c.kind === 'inkomst').map((c) => c.name);
+const budgetCatNames = (rows) => (rows || []).map((b) => b.category);
+
+const unusedBudgets = emptyState();
+unusedBudgets.demo = false;
+syncBudgetRows(unusedBudgets);
+const unusedVervoer = unusedBudgets.categories.find((c) => c.name === 'Vervoer' && c.kind === 'uitgave');
+const unusedWonen = unusedBudgets.categories.find((c) => c.name === 'Wonen' && c.kind === 'uitgave');
+removeCategory(unusedBudgets, unusedVervoer.id);
+removeCategory(unusedBudgets, unusedWonen.id);
+const unusedLocal = normalize(JSON.parse(JSON.stringify(unusedBudgets)));
+const unusedPulledCats = rebuildCategories(unusedBudgets.transactions, unusedBudgets.recurring, unusedBudgets.budgets);
+const unusedPulled = normalize({
+  demo: false,
+  categories: unusedPulledCats,
+  budgets: unusedBudgets.budgets,
+  transactions: unusedBudgets.transactions,
+  recurring: unusedBudgets.recurring,
+  accounts: unusedBudgets.accounts,
+  goals: [],
+  notes: []
+});
+const unusedBudgetsOnly = normalize({
+  demo: false,
+  budgets: unusedBudgets.budgets,
+  transactions: [],
+  recurring: [],
+  accounts: unusedBudgets.accounts,
+  goals: [],
+  notes: []
+});
+const unusedAfterPush = { ...unusedPulled, categories: unusedPulled.categories.map((c) => ({ ...c })), budgets: unusedPulled.budgets.map((b) => ({ ...b })) };
+syncBudgetRows(unusedAfterPush);
+
+const usedDeleted = emptyState();
+usedDeleted.demo = false;
+syncBudgetRows(usedDeleted);
+usedDeleted.transactions = [{
+  id: '88888888-8888-4888-8888-888888888888',
+  type: 'uitgave', amount: 1150, category: 'Wonen', description: 'Huur appartement',
+  date: '2026-12-01', recurrence: 'eenmalig', note: '', scope: 'prive'
+}];
+usedDeleted.recurring = [{
+  id: '99999999-9999-4999-8999-999999999999',
+  name: 'Huur appartement', amount: 1150, type: 'uitgave', category: 'Wonen',
+  frequency: 'maandelijks', nextDate: '2027-01-01', scope: 'prive', active: true
+}];
+const usedBudgets = usedDeleted.budgets.filter((b) => b.category !== 'Wonen' && b.category !== 'Vervoer');
+const usedCats = rebuildCategories(usedDeleted.transactions, usedDeleted.recurring, usedBudgets);
+const usedPulled = normalize({
+  demo: false,
+  categories: usedCats,
+  budgets: usedBudgets,
+  transactions: usedDeleted.transactions,
+  recurring: usedDeleted.recurring,
+  accounts: usedDeleted.accounts,
+  goals: [],
+  notes: []
+});
+
+const fallbackCats = rebuildCategories([], [], []);
+const incomeOnlyPull = rebuildCategories(
+  [{ type: 'inkomst', category: 'Salaris', amount: 10 }],
+  [],
+  unusedBudgets.budgets
+);
+
+checks.push(
+  ['deleted unused Vervoer stays gone after local normalize', !expenseCatNames(unusedLocal.categories).includes('Vervoer') && !budgetCatNames(unusedLocal.budgets).includes('Vervoer')],
+  ['deleted unused Wonen stays gone after local normalize', !expenseCatNames(unusedLocal.categories).includes('Wonen') && !budgetCatNames(unusedLocal.budgets).includes('Wonen')],
+  ['rebuildCategories keeps remaining cloud budgets without restoring defaults', expenseCatNames(unusedPulledCats).includes('Boodschappen') && !expenseCatNames(unusedPulledCats).includes('Wonen') && !expenseCatNames(unusedPulledCats).includes('Vervoer')],
+  ['pull roundtrip keeps deleted Wonen and Vervoer gone', !expenseCatNames(unusedPulled.categories).includes('Wonen') && !expenseCatNames(unusedPulled.categories).includes('Vervoer') && !budgetCatNames(unusedPulled.budgets).includes('Wonen') && !budgetCatNames(unusedPulled.budgets).includes('Vervoer')],
+  ['normalize with stored budgets does not restore deleted defaults', !expenseCatNames(unusedBudgetsOnly.categories).includes('Wonen') && !expenseCatNames(unusedBudgetsOnly.categories).includes('Vervoer')],
+  ['push after pull does not rewrite deleted budgets', !budgetCatNames(unusedAfterPush.budgets).includes('Wonen') && !budgetCatNames(unusedAfterPush.budgets).includes('Vervoer')],
+  ['used Wonen category stays when txs and vaste lasten still refer to it', expenseCatNames(usedCats).includes('Wonen') && expenseCatNames(usedPulled.categories).includes('Wonen')],
+  ['used Wonen does not restore other deleted defaults', !expenseCatNames(usedCats).includes('Vervoer') && !expenseCatNames(usedPulled.categories).includes('Vervoer')],
+  ['empty cloud still falls back to default expense budgets', expenseCatNames(fallbackCats).includes('Wonen') && expenseCatNames(fallbackCats).includes('Vervoer') && expenseCatNames(fallbackCats).includes('Overig')],
+  ['income defaults stay available after budget pull', incomeCatNames(unusedPulled.categories).includes('Salaris') && incomeCatNames(incomeOnlyPull).includes('Freelance') && incomeCatNames(incomeOnlyPull).includes('Salaris')]
 );
 
 let failed = 0;
