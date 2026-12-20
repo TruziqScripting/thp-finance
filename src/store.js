@@ -24,25 +24,37 @@ export function recurLabel(value) {
 }
 
 export const SCOPES = [
-  { id: 'alles', label: 'Alles' },
-  { id: 'prive', label: 'Privé' },
-  { id: 'zakelijk', label: 'Zakelijk THP' }
+  { id: 'alles', label: 'Alles' }
 ];
+
+export const PERSONAL_SCOPE = 'prive';
 
 export const ACCOUNT_TYPES = [
   { id: 'betaal', label: 'Betaalrekening' },
   { id: 'spaar', label: 'Spaarrekening' },
-  { id: 'zakelijk', label: 'Zakelijke rekening' },
+  { id: 'zakelijk', label: 'Overige rekening' },
   { id: 'belegging', label: 'Beleggingen / Crypto' },
   { id: 'schuld', label: 'Schuld' }
 ];
 
 export const BTW_RATES = [21, 9, 0];
 
+export const GOAL_CATEGORIES = ['Sparen', 'Noodfonds', 'Reizen', 'Wonen', 'Auto', 'Investeren', 'Aankoop', 'Overig'];
+
+export function goalCategoryOptions(state, current = '') {
+  const names = [
+    ...GOAL_CATEGORIES,
+    ...((state && state.categories) || []).map((c) => c.name),
+    ...((state && state.goals) || []).map((g) => g.category),
+    current
+  ].map((n) => String(n || '').trim()).filter(Boolean);
+  return [...new Set(names)];
+}
+
 const DEFAULT_EXPENSE = [
   { name: 'Wonen', budget: 1250, scope: 'prive' },
   { name: 'Boodschappen', budget: 420, scope: 'prive' },
-  { name: 'Zakelijk / THP', budget: 280, scope: 'zakelijk' },
+  { name: 'THP', budget: 280, scope: 'prive' },
   { name: 'Vervoer', budget: 140, scope: 'prive' },
   { name: 'Abonnementen', budget: 75, scope: 'prive' },
   { name: 'Vrije tijd', budget: 160, scope: 'prive' },
@@ -51,7 +63,7 @@ const DEFAULT_EXPENSE = [
 
 const DEFAULT_INCOME = [
   { name: 'Salaris', budget: 0, scope: 'prive' },
-  { name: 'THP', budget: 0, scope: 'zakelijk' },
+  { name: 'THP', budget: 0, scope: 'prive' },
   { name: 'Freelance', budget: 0, scope: 'prive' },
   { name: 'Overig inkomen', budget: 0, scope: 'prive' }
 ];
@@ -107,7 +119,7 @@ export function defaultAccounts() {
   return [
     { id: uid(), name: 'Betaalrekening', type: 'betaal', balance: 1840.22, scope: 'prive', liability: false, notes: '' },
     { id: uid(), name: 'Spaarrekening', type: 'spaar', balance: 2400, scope: 'prive', liability: false, notes: '' },
-    { id: uid(), name: 'Zakelijke rekening THP', type: 'zakelijk', balance: 3120.5, scope: 'zakelijk', liability: false, notes: '' },
+    { id: uid(), name: 'THP rekening', type: 'zakelijk', balance: 3120.5, scope: 'prive', liability: false, notes: '' },
     { id: uid(), name: 'Beleggingen / Crypto', type: 'belegging', balance: 860, scope: 'prive', liability: false, notes: '' },
     { id: uid(), name: 'Creditcard', type: 'schuld', balance: 214.8, scope: 'prive', liability: true, notes: '' }
   ];
@@ -124,12 +136,12 @@ function findCat(categories, name, kind) {
   return categories.find((c) => c.name === name && c.kind === kind) || categories.find((c) => c.kind === kind);
 }
 
-function inferScope(item, categories) {
-  if (item.scope === 'prive' || item.scope === 'zakelijk') return item.scope;
-  const c = (categories || []).find((x) => x.id === item.categoryId);
-  if (c && (c.scope === 'zakelijk' || /thp|zakelijk/i.test(c.name))) return 'zakelijk';
-  if (/thp|zakelijk/i.test(item.description || item.name || item.title || item.category || '')) return 'zakelijk';
-  return 'prive';
+function inferScope(item) {
+  return item && (item.scope === 'zakelijk' || item.scope === 'prive') ? item.scope : PERSONAL_SCOPE;
+}
+
+export function personalWrite(item = {}) {
+  return { ...item, scope: PERSONAL_SCOPE };
 }
 
 export function emptyState() {
@@ -268,15 +280,15 @@ export function demoSalaries(transactions = []) {
       note: 'Maandelijkse uitbetaling'
     }),
     salaryRow({
-      employer: 'THP', scope: 'zakelijk', payMonth: '2026-09', payDate: '2026-09-30',
+      employer: 'THP', scope: 'prive', payMonth: '2026-09', payDate: '2026-09-30',
       grossAmount: 1450, netAmount: 1450, taxWithheld: 0, note: 'Directievergoeding september'
     }),
     salaryRow({
-      employer: 'THP', scope: 'zakelijk', payMonth: '2026-11', payDate: '2026-11-28',
+      employer: 'THP', scope: 'prive', payMonth: '2026-11', payDate: '2026-11-28',
       grossAmount: 1450, netAmount: 1450, taxWithheld: 0, bonusAmount: 200, note: 'Directievergoeding november + workshopbonus'
     }),
     salaryRow({
-      employer: 'THP', scope: 'zakelijk', payMonth: '2026-12', payDate: '2026-12-18',
+      employer: 'THP', scope: 'prive', payMonth: '2026-12', payDate: '2026-12-18',
       grossAmount: 1450, netAmount: 1450, taxWithheld: 0, note: 'Directievergoeding december'
     })
   ];
@@ -286,20 +298,19 @@ export function seedState() {
   const categories = defaultCategories();
   const accounts = defaultAccounts();
   const C = (name, kind) => findCat(categories, name, kind);
-  const A = (type, scope) => accounts.find((a) => a.type === type && a.scope === scope) || accounts[0];
+  const A = (type) => accounts.find((a) => a.type === type) || accounts[0];
   const tx = (type, amount, catName, description, date, recurrence = 'eenmalig', note = '', extra = {}) => {
     const c = C(catName, type);
-    const scope = extra.scope || c.scope || 'prive';
     return {
       id: uid(), type, amount, categoryId: c.id, category: c.name, description, date, recurrence, note,
-      scope, btwRate: extra.btwRate ?? (scope === 'zakelijk' ? 21 : 0),
-      accountId: extra.accountId || A(scope === 'zakelijk' ? 'zakelijk' : 'betaal', scope).id
+      scope: 'prive', btwRate: 0,
+      accountId: extra.accountId || A(c.name === 'THP' && type === 'uitgave' ? 'zakelijk' : 'betaal').id
     };
   };
 
   const transactions = [
     tx('inkomst', 3250, 'Salaris', 'Salaris december', '2026-12-01', 'maandelijks'),
-    tx('inkomst', 850, 'THP', 'THP workshop Heart Pulse', '2026-12-12', 'eenmalig', 'Factuur THP-2026-041', { btwRate: 21 }),
+    tx('inkomst', 850, 'THP', 'THP workshop Heart Pulse', '2026-12-12', 'eenmalig', 'Factuur THP-2026-041'),
     tx('inkomst', 240, 'Freelance', 'Merkadvies studio Noord', '2026-11-18', 'eenmalig'),
     tx('inkomst', 3250, 'Salaris', 'Salaris november', '2026-11-01', 'eenmalig'),
     tx('uitgave', 1150, 'Wonen', 'Huur appartement', '2026-12-01', 'maandelijks'),
@@ -310,13 +321,13 @@ export function seedState() {
     tx('uitgave', 38.5, 'Vervoer', 'Tanken', '2026-12-14'),
     tx('uitgave', 12.99, 'Abonnementen', 'Spotify', '2026-12-04', 'maandelijks'),
     tx('uitgave', 2.99, 'Abonnementen', 'iCloud+', '2026-12-06', 'maandelijks'),
-    tx('uitgave', 17.99, 'Abonnementen', 'Adobe Fotografie', '2026-12-08', 'maandelijks', '', { scope: 'zakelijk', btwRate: 21 }),
-    tx('uitgave', 129, 'Zakelijk / THP', 'THP studiohuur dagdeel', '2026-12-11', 'eenmalig', '', { btwRate: 21 }),
-    tx('uitgave', 64.5, 'Zakelijk / THP', 'Printwerk flyers', '2026-12-13', 'eenmalig', '', { btwRate: 21 }),
+    tx('uitgave', 17.99, 'Abonnementen', 'Adobe Fotografie', '2026-12-08', 'maandelijks'),
+    tx('uitgave', 129, 'THP', 'THP studiohuur dagdeel', '2026-12-11'),
+    tx('uitgave', 64.5, 'THP', 'Printwerk flyers', '2026-12-13'),
     tx('uitgave', 42, 'Vrije tijd', 'Filmhuis + diner', '2026-12-07'),
     tx('uitgave', 78, 'Vrije tijd', 'Concert Melkweg', '2026-12-15'),
     tx('uitgave', 55, 'Vrije tijd', 'Cadeau collega', '2026-12-18'),
-    tx('uitgave', 24.95, 'Overig', 'Apotheek', '2026-12-09', 'eenmalig', '', { btwRate: 9 }),
+    tx('uitgave', 24.95, 'Overig', 'Apotheek', '2026-12-09'),
     tx('uitgave', 45, 'Overig', 'Aansprakelijkheidsverzekering', '2026-10-15', 'quarterly'),
     tx('uitgave', 1150, 'Wonen', 'Huur appartement', '2026-11-01'),
     tx('uitgave', 312.8, 'Boodschappen', 'Boodschappen november', '2026-11-22'),
@@ -327,35 +338,37 @@ export function seedState() {
 
   const recurring = [
     { id: uid(), name: 'Huur appartement', amount: 1150, type: 'uitgave', categoryId: C('Wonen', 'uitgave').id, category: 'Wonen', frequency: 'maandelijks', nextDate: '2027-01-01', scope: 'prive', btwRate: 0, active: true, note: '' },
-    { id: uid(), name: 'NS Flex', amount: 49, type: 'uitgave', categoryId: C('Vervoer', 'uitgave').id, category: 'Vervoer', frequency: 'maandelijks', nextDate: '2027-01-02', scope: 'prive', btwRate: 9, active: true, note: '' },
-    { id: uid(), name: 'Spotify', amount: 12.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-04', scope: 'prive', btwRate: 21, active: true, note: '' },
-    { id: uid(), name: 'iCloud+', amount: 2.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-06', scope: 'prive', btwRate: 21, active: true, note: '' },
-    { id: uid(), name: 'Adobe Fotografie', amount: 17.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-08', scope: 'zakelijk', btwRate: 21, active: true, note: 'THP beeld' },
+    { id: uid(), name: 'NS Flex', amount: 49, type: 'uitgave', categoryId: C('Vervoer', 'uitgave').id, category: 'Vervoer', frequency: 'maandelijks', nextDate: '2027-01-02', scope: 'prive', btwRate: 0, active: true, note: '' },
+    { id: uid(), name: 'Spotify', amount: 12.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-04', scope: 'prive', btwRate: 0, active: true, note: '' },
+    { id: uid(), name: 'iCloud+', amount: 2.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-06', scope: 'prive', btwRate: 0, active: true, note: '' },
+    { id: uid(), name: 'Adobe Fotografie', amount: 17.99, type: 'uitgave', categoryId: C('Abonnementen', 'uitgave').id, category: 'Abonnementen', frequency: 'maandelijks', nextDate: '2027-01-08', scope: 'prive', btwRate: 0, active: true, note: 'THP beeld' },
     { id: uid(), name: 'Zorgverzekering', amount: 148.5, type: 'uitgave', categoryId: C('Overig', 'uitgave').id, category: 'Overig', frequency: 'maandelijks', nextDate: '2026-12-28', scope: 'prive', btwRate: 0, active: true, note: 'Nog te verwachten in december' },
     { id: uid(), name: 'Aansprakelijkheidsverzekering', amount: 45, type: 'uitgave', categoryId: C('Overig', 'uitgave').id, category: 'Overig', frequency: 'quarterly', nextDate: '2027-01-15', scope: 'prive', btwRate: 0, active: true, note: 'Per kwartaal' },
-    { id: uid(), name: 'Domein + hosting THP', amount: 96, type: 'uitgave', categoryId: C('Zakelijk / THP', 'uitgave').id, category: 'Zakelijk / THP', frequency: 'jaarlijks', nextDate: '2027-03-01', scope: 'zakelijk', btwRate: 21, active: true, note: '' },
+    { id: uid(), name: 'Domein + hosting THP', amount: 96, type: 'uitgave', categoryId: C('THP', 'uitgave').id, category: 'THP', frequency: 'jaarlijks', nextDate: '2027-03-01', scope: 'prive', btwRate: 0, active: true, note: '' },
     { id: uid(), name: 'Salaris', amount: 3250, type: 'inkomst', categoryId: C('Salaris', 'inkomst').id, category: 'Salaris', frequency: 'maandelijks', nextDate: '2027-01-01', scope: 'prive', btwRate: 0, active: true, note: '' }
   ];
 
   const goals = [
     { id: uid(), title: 'Noodbuffer', target: 5000, current: 2400, deadline: '2027-06-01', category: 'Sparen', note: 'Drie maanden vaste lasten.', completed: false, scope: 'prive' },
-    { id: uid(), title: 'THP camera-kit', target: 1800, current: 650, deadline: '2027-03-15', category: 'Zakelijk / THP', note: 'Body + 35mm voor workshops.', completed: false, scope: 'zakelijk' },
+    { id: uid(), title: 'THP camera-kit', target: 1800, current: 650, deadline: '2027-03-15', category: 'THP', note: 'Body + 35mm voor workshops.', completed: false, scope: 'prive' },
     { id: uid(), title: 'Zomerreis', target: 1200, current: 1200, deadline: '2026-11-30', category: 'Vrije tijd', note: 'Afgerond in november.', completed: true, scope: 'prive' }
   ];
 
   const now = Date.now();
   const notes = [
-    { id: uid(), title: 'BTW-aangifte Q4', body: 'Vergeet de THP-facturen van oktober–december niet. Bonnen staan in de map Zakelijk.', pinned: true, tags: ['THP', 'deadline'], scope: 'zakelijk', createdAt: now - 86400000 * 4, updatedAt: now - 86400000 * 2 },
-    { id: uid(), title: 'Prijs workshop 2027', body: 'Voorstel: € 85 per deelnemer, inclusief werkboek. Check of de studiohuur omhoog gaat.', pinned: false, tags: ['THP', 'idee'], scope: 'zakelijk', createdAt: now - 86400000 * 8, updatedAt: now - 86400000 * 8 },
+    { id: uid(), title: 'Facturen Q4', body: 'Vergeet de THP-facturen van oktober–december niet. Bonnen staan in de map THP.', pinned: true, tags: ['THP', 'deadline'], scope: 'prive', createdAt: now - 86400000 * 4, updatedAt: now - 86400000 * 2 },
+    { id: uid(), title: 'Prijs workshop 2027', body: 'Voorstel: € 85 per deelnemer, inclusief werkboek. Check of de studiohuur omhoog gaat.', pinned: false, tags: ['THP', 'idee'], scope: 'prive', createdAt: now - 86400000 * 8, updatedAt: now - 86400000 * 8 },
     { id: uid(), title: 'Decemberreflectie', body: 'Vrije tijd liep deze maand harder dan gepland. Concert + cadeaus. Volgende maand strakker budgetteren.', pinned: false, tags: ['reflectie'], scope: 'prive', createdAt: now - 86400000, updatedAt: now - 3600000 }
   ];
 
   const budgets = budgetsFromCategories(categories);
   const salaries = demoSalaries(transactions);
-  return {
+  const seeded = {
     version: 2, demo: true, month: '2026-12', scope: 'alles',
     settings: defaultSettings(), categories, transactions, recurring, accounts, budgets, goals, notes, salaries, updatedAt: now
   };
+  syncRepeatingTransactions(seeded);
+  return seeded;
 }
 
 export function loadState() {
@@ -404,13 +417,13 @@ export function normalize(data) {
       ...c,
       id: remap(c.id),
       kind,
-      scope: c.scope || (/thp|zakelijk/i.test(c.name) ? 'zakelijk' : 'prive'),
+      scope: inferScope(c),
       budget: limit,
       monthlyLimit: limit
     };
   });
   next.accounts = Array.isArray(next.accounts) && next.accounts.length ? next.accounts.map((a) => ({
-    ...a, id: remap(a.id), scope: a.scope || (a.type === 'zakelijk' ? 'zakelijk' : 'prive'), liability: a.liability || a.type === 'schuld', balance: Number(a.balance) || 0, notes: a.notes || ''
+    ...a, id: remap(a.id), scope: inferScope(a), liability: a.liability || a.type === 'schuld', balance: Number(a.balance) || 0, notes: a.notes || ''
   })) : defaultAccounts().map((a) => ({ ...a, balance: next.demo ? a.balance : 0 }));
   next.transactions = (Array.isArray(next.transactions) ? next.transactions : []).map((tx) => {
     const cat = next.categories.find((c) => c.id === tx.categoryId) || next.categories.find((c) => c.name === tx.category);
@@ -420,11 +433,11 @@ export function normalize(data) {
       categoryId: cat ? cat.id : remap(tx.categoryId),
       category: tx.category || (cat && cat.name) || 'Overig',
       accountId: tx.accountId ? remap(tx.accountId) : null,
-      scope: inferScope(tx, next.categories),
+      scope: inferScope(tx),
       btwRate: Number(tx.btwRate ?? tx.vat_rate) || 0,
       amount: Number(tx.amount) || 0,
       recurrence: normalizeRecurrence(tx.recurrence || tx.recurring || 'eenmalig'),
-      recurringId: tx.recurringId || tx.recurring_id || null
+      recurringId: (tx.recurringId || tx.recurring_id) ? remap(tx.recurringId || tx.recurring_id) : null
     };
   });
   next.recurring = (Array.isArray(next.recurring) ? next.recurring : []).map((r) => {
@@ -434,7 +447,7 @@ export function normalize(data) {
       id: remap(r.id),
       categoryId: cat ? cat.id : remap(r.categoryId),
       category: r.category || (cat && cat.name) || 'Overig',
-      scope: inferScope(r, next.categories),
+      scope: inferScope(r),
       active: r.active !== false,
       amount: Number(r.amount) || 0,
       frequency: normalizeRecurrence(r.frequency || 'maandelijks', 'maandelijks'),
@@ -450,7 +463,7 @@ export function normalize(data) {
     return {
       id: remap(b.id),
       category: b.category || '',
-      scope: b.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+      scope: inferScope(b),
       monthly_limit: limit,
       monthlyLimit: limit
     };
@@ -460,20 +473,20 @@ export function normalize(data) {
     const prev = (Array.isArray(data && data.budgets) ? data.budgets : []).find((x) => x.category === b.category && (x.scope || 'prive') === b.scope);
     return prev && isUuid(prev.id) ? { ...b, id: prev.id } : b;
   });
-  next.goals = (Array.isArray(next.goals) ? next.goals : []).map((g) => ({ ...g, id: remap(g.id), scope: inferScope(g, next.categories), target: Number(g.target ?? g.target_amount) || 0, current: Number(g.current ?? g.current_amount) || 0, deadline: g.deadline || g.target_date || '' }));
+  next.goals = (Array.isArray(next.goals) ? next.goals : []).map((g) => ({ ...g, id: remap(g.id), scope: inferScope(g), category: String(g.category || '').trim(), target: Number(g.target ?? g.target_amount) || 0, current: Number(g.current ?? g.current_amount) || 0, deadline: g.deadline || g.target_date || '' }));
   next.notes = (Array.isArray(next.notes) ? next.notes : []).map((n) => ({
     ...n,
     id: remap(n.id),
     body: n.body || n.content || '',
     tags: Array.isArray(n.tags) ? n.tags : String(n.tag || '').split(',').map((t) => t.trim()).filter(Boolean),
-    scope: inferScope(n, next.categories)
+    scope: inferScope(n)
   }));
   const hadSalaries = Array.isArray(data && data.salaries);
   const salarySource = hadSalaries ? data.salaries : (next.demo ? demoSalaries(next.transactions) : []);
   next.salaries = salarySource.map((s) => ({
     id: remap(s.id),
     employer: String(s.employer || '').trim(),
-    scope: s.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+    scope: inferScope(s),
     payMonth: String(s.payMonth || s.pay_month || monthKey()).slice(0, 7),
     payDate: String(s.payDate || s.pay_date || '').slice(0, 10),
     grossAmount: Number(s.grossAmount ?? s.gross_amount) || 0,
@@ -503,23 +516,24 @@ export function normalize(data) {
   next.version = 2;
   next.updatedAt = next.updatedAt || Date.now();
   if (!next.recurring.length && next.demo) next.recurring = seedState().recurring;
+  syncRepeatingTransactions(next);
   return next;
 }
 
-export function inScope(item, scope) {
-  return !scope || scope === 'alles' || (item.scope || 'prive') === scope;
+export function inScope() {
+  return true;
 }
 
-export function scopedState(state, scope = state.scope) {
+export function scopedState(state) {
   return {
     ...state,
-    categories: state.categories.filter((c) => inScope(c, scope)),
-    transactions: state.transactions.filter((t) => inScope(t, scope)),
-    recurring: state.recurring.filter((r) => inScope(r, scope)),
-    accounts: state.accounts.filter((a) => inScope(a, scope)),
-    goals: state.goals.filter((g) => inScope(g, scope)),
-    notes: state.notes.filter((n) => inScope(n, scope)),
-    salaries: (state.salaries || []).filter((s) => inScope(s, scope))
+    categories: state.categories || [],
+    transactions: state.transactions || [],
+    recurring: state.recurring || [],
+    accounts: state.accounts || [],
+    goals: state.goals || [],
+    notes: state.notes || [],
+    salaries: state.salaries || []
   };
 }
 
@@ -529,20 +543,19 @@ export function salaryYears(state) {
   return [...years].sort((a, b) => b.localeCompare(a));
 }
 
-export function salaryEmployers(state, scope = state.scope) {
-  return [...new Set((state.salaries || []).filter((s) => inScope(s, scope)).map((s) => s.employer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
+export function salaryEmployers(state) {
+  return [...new Set((state.salaries || []).map((s) => s.employer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'nl'));
 }
 
-export function filterSalaries(state, { year = 'alles', employer = 'alles', scope = state.scope } = {}) {
+export function filterSalaries(state, { year = 'alles', employer = 'alles' } = {}) {
   return (state.salaries || [])
-    .filter((s) => inScope(s, scope))
     .filter((s) => year === 'alles' || String(s.payMonth || '').startsWith(String(year)))
     .filter((s) => employer === 'alles' || s.employer === employer)
     .sort((a, b) => String(b.payMonth).localeCompare(String(a.payMonth)) || String(b.payDate).localeCompare(String(a.payDate)));
 }
 
-export function salaryKpis(state, year = 'alles', scope = state.scope) {
-  const rows = filterSalaries(state, { year, scope, employer: 'alles' });
+export function salaryKpis(state, year = 'alles') {
+  const rows = filterSalaries(state, { year, employer: 'alles' });
   const last = rows[0] || null;
   const netTotal = rows.reduce((s, r) => s + (Number(r.netAmount) || 0), 0);
   const grossTotal = rows.reduce((s, r) => s + (Number(r.grossAmount) || 0), 0);
@@ -556,8 +569,8 @@ export function salaryKpis(state, year = 'alles', scope = state.scope) {
   return { rows, last, netTotal, grossTotal, holidayTotal, bonusTotal, avgNet, ratio, monthCount: months.length };
 }
 
-export function salaryChartMonths(state, year = 'alles', scope = state.scope) {
-  const rows = filterSalaries(state, { year, scope, employer: 'alles' });
+export function salaryChartMonths(state, year = 'alles') {
+  const rows = filterSalaries(state, { year, employer: 'alles' });
   if (year !== 'alles') {
     return Array.from({ length: 12 }, (_, i) => {
       const key = year + '-' + String(i + 1).padStart(2, '0');
@@ -587,10 +600,9 @@ export function salaryAlreadyBooked(state, salary) {
   return (state.salaries || []).some((s) => s.id !== salary.id && s.payMonth === salary.payMonth && s.employer === salary.employer && s.transactionId && state.transactions.some((t) => t.id === s.transactionId));
 }
 
-export function defaultAccountId(state, scope) {
-  const want = scope === 'zakelijk' ? 'zakelijk' : 'betaal';
-  const hit = state.accounts.find((a) => a.scope === (scope || 'prive') && a.type === want)
-    || state.accounts.find((a) => a.scope === (scope || 'prive'))
+export function defaultAccountId(state) {
+  const hit = state.accounts.find((a) => a.type === 'betaal')
+    || state.accounts[0]
     || null;
   return hit ? hit.id : null;
 }
@@ -608,16 +620,177 @@ export function applyTxToBalance(state, tx, factor = 1) {
   acc.balance = Math.round(((Number(acc.balance) || 0) + delta) * 100) / 100;
 }
 
+export function isRepeating(value) {
+  const rec = normalizeRecurrence(value, 'eenmalig');
+  return rec !== 'eenmalig';
+}
+
+function sameAmount(a, b) {
+  return Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.001;
+}
+
+function namesAlign(a, b) {
+  const left = String(a || '').trim().toLowerCase();
+  const right = String(b || '').trim().toLowerCase();
+  if (!left || !right) return false;
+  return left === right || left.startsWith(right + ' ') || right.startsWith(left + ' ');
+}
+
+function repeatingMatch(rec, tx) {
+  if (!rec || !tx) return false;
+  return namesAlign(rec.name, tx.description)
+    && (rec.type || 'uitgave') === (tx.type || 'uitgave')
+    && (rec.scope || 'prive') === (tx.scope || 'prive')
+    && sameAmount(rec.amount, tx.amount)
+    && normalizeRecurrence(rec.frequency, 'maandelijks') === normalizeRecurrence(tx.recurrence, 'eenmalig');
+}
+
+function nextDateAfter(dateStr, frequency, today = new Date()) {
+  let d = dateStr || isoDate(today);
+  const todayIso = isoDate(today);
+  let guard = 0;
+  while (d <= todayIso && guard++ < 80) d = addFreq(d, frequency);
+  return d;
+}
+
+function linkedRepeatingTxs(state, recId) {
+  return (state.transactions || []).filter((tx) => tx.recurringId === recId && isRepeating(tx.recurrence));
+}
+
+function applyTxToRecurring(rec, tx) {
+  rec.name = tx.description;
+  rec.amount = Number(tx.amount) || 0;
+  rec.type = tx.type || 'uitgave';
+  rec.categoryId = tx.categoryId;
+  rec.category = tx.category;
+  rec.scope = tx.scope || 'prive';
+  rec.frequency = normalizeRecurrence(tx.recurrence, 'maandelijks');
+  rec.btwRate = Number(tx.btwRate) || 0;
+  rec.accountId = tx.accountId || rec.accountId || null;
+  rec.note = tx.note || rec.note || '';
+  rec.active = rec.active !== false;
+  if (!rec.nextDate) rec.nextDate = nextDateAfter(tx.date, rec.frequency);
+  return rec;
+}
+
+function dropOrphanRecurring(state, recId) {
+  if (!recId) return;
+  if (linkedRepeatingTxs(state, recId).length) return;
+  const rec = (state.recurring || []).find((r) => r.id === recId);
+  if (!rec) return;
+  if (rec.source !== 'transaction') return;
+  state.recurring = state.recurring.filter((r) => r.id !== recId);
+  (state.transactions || []).forEach((tx) => { if (tx.recurringId === recId) tx.recurringId = null; });
+}
+
+export function findMatchingRecurring(state, tx) {
+  if (!tx) return null;
+  if (tx.recurringId) {
+    const linked = (state.recurring || []).find((r) => r.id === tx.recurringId);
+    if (linked) return linked;
+  }
+  return (state.recurring || []).find((r) => repeatingMatch(r, tx)) || null;
+}
+
+export function syncRepeatingTransaction(state, tx, previous = null) {
+  if (!tx) return null;
+  if (!isRepeating(tx.recurrence)) {
+    if (previous && isRepeating(previous.recurrence) && previous.recurringId) {
+      tx.recurringId = null;
+      dropOrphanRecurring(state, previous.recurringId);
+    }
+    return null;
+  }
+  let rec = findMatchingRecurring(state, tx);
+  if (!rec && previous && previous.recurringId) {
+    rec = (state.recurring || []).find((r) => r.id === previous.recurringId) || null;
+  }
+  if (!rec) {
+    rec = {
+      id: uid(),
+      name: tx.description,
+      amount: Number(tx.amount) || 0,
+      type: tx.type || 'uitgave',
+      categoryId: tx.categoryId,
+      category: tx.category,
+      frequency: normalizeRecurrence(tx.recurrence, 'maandelijks'),
+      nextDate: nextDateAfter(tx.date, tx.recurrence),
+      scope: tx.scope || 'prive',
+      btwRate: Number(tx.btwRate) || 0,
+      active: true,
+      note: tx.note || '',
+      accountId: tx.accountId || null,
+      source: 'transaction'
+    };
+    state.recurring.unshift(rec);
+  } else {
+    const keepName = !previous && namesAlign(rec.name, tx.description) ? rec.name : null;
+    applyTxToRecurring(rec, tx);
+    if (keepName) rec.name = keepName;
+  }
+  tx.recurringId = rec.id;
+  if (previous && previous.recurringId && previous.recurringId !== rec.id) dropOrphanRecurring(state, previous.recurringId);
+  return rec;
+}
+
+export function syncRepeatingTransactions(state) {
+  if (!state) return [];
+  state.recurring = Array.isArray(state.recurring) ? state.recurring : [];
+  for (const tx of state.transactions || []) {
+    if (isRepeating(tx.recurrence)) syncRepeatingTransaction(state, tx);
+    else if (tx.recurringId && !(state.recurring || []).some((r) => r.id === tx.recurringId)) tx.recurringId = null;
+  }
+  return state.recurring;
+}
+
+export function saveRecurring(state, payload, existing) {
+  let rec = existing;
+  if (rec) Object.assign(rec, payload);
+  else {
+    rec = { id: uid(), active: true, source: 'manual', ...payload };
+    state.recurring.unshift(rec);
+  }
+  for (const tx of linkedRepeatingTxs(state, rec.id)) {
+    tx.description = rec.name;
+    tx.amount = rec.amount;
+    tx.type = rec.type || 'uitgave';
+    tx.categoryId = rec.categoryId;
+    tx.category = rec.category;
+    tx.scope = rec.scope || 'prive';
+    tx.recurrence = normalizeRecurrence(rec.frequency, 'maandelijks');
+    tx.note = rec.note || tx.note || '';
+    tx.btwRate = rec.btwRate || 0;
+    if (rec.accountId) tx.accountId = rec.accountId;
+  }
+  return rec;
+}
+
+export function removeRecurring(state, id) {
+  const rec = (state.recurring || []).find((r) => r.id === id);
+  if (!rec) return null;
+  for (const tx of state.transactions || []) {
+    if (tx.recurringId !== id) continue;
+    if (isRepeating(tx.recurrence)) tx.recurrence = 'eenmalig';
+    tx.recurringId = null;
+  }
+  state.recurring = state.recurring.filter((r) => r.id !== id);
+  return rec;
+}
+
 export function saveTransaction(state, payload, existing) {
+  payload = { ...payload, scope: PERSONAL_SCOPE, btwRate: 0 };
+  const previous = existing ? { ...existing } : null;
   if (existing) {
     applyTxToBalance(state, existing, -1);
     Object.assign(existing, payload);
     applyTxToBalance(state, existing, 1);
+    syncRepeatingTransaction(state, existing, previous);
     return existing;
   }
-  const tx = { id: uid(), recurringId: null, ...payload };
+  const tx = { id: uid(), recurringId: payload.recurringId || null, ...payload };
   state.transactions.unshift(tx);
   applyTxToBalance(state, tx, 1);
+  syncRepeatingTransaction(state, tx);
   return tx;
 }
 
@@ -627,6 +800,7 @@ export function removeTransaction(state, id) {
   applyTxToBalance(state, tx, -1);
   state.transactions = state.transactions.filter((x) => x.id !== id);
   (state.salaries || []).forEach((sal) => { if (sal.transactionId === id) sal.transactionId = null; });
+  if (tx.recurringId) dropOrphanRecurring(state, tx.recurringId);
   return tx;
 }
 
@@ -648,9 +822,9 @@ export function bookSalaryAsIncome(state, salary, accountId) {
     date: salary.payDate || (salary.payMonth + '-01'),
     recurrence: 'eenmalig',
     note: salary.note || '',
-    scope: salary.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+    scope: PERSONAL_SCOPE,
     btwRate: 0,
-    accountId: accountId || defaultAccountId(state, salary.scope),
+    accountId: accountId || defaultAccountId(state),
     recurringId: null
   });
   salary.transactionId = tx.id;
@@ -669,10 +843,10 @@ export function syncLinkedSalaryTx(state, salary, accountId) {
     ...tx,
     amount: Number(salary.netAmount) || 0,
     date: salary.payDate || tx.date,
-    scope: salary.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+    scope: PERSONAL_SCOPE,
     description: 'Salaris ' + salary.payMonth + (salary.employer ? ' · ' + salary.employer : ''),
     note: salary.note || '',
-    accountId: accountId || tx.accountId || defaultAccountId(state, salary.scope)
+    accountId: accountId || tx.accountId || defaultAccountId(state)
   }, tx);
 }
 
@@ -698,6 +872,7 @@ export function recurringBookedInMonth(state, rec, month = state.month) {
     const inPeriod = dates.some((d) => d >= start && d <= end) || (tx.date >= start && tx.date <= end);
     if (!inPeriod) return false;
     if (tx.recurringId && tx.recurringId === rec.id) return true;
+    if (isRepeating(tx.recurrence) && repeatingMatch(rec, tx)) return true;
     return tx.description === rec.name && Math.abs((Number(tx.amount) || 0) - (Number(rec.amount) || 0)) < 0.001;
   });
 }
@@ -727,13 +902,8 @@ export function bookRecurringThisMonth(state, rec, month = state.month) {
   return tx;
 }
 
-export function goalMonthlyNeed(goal, today = new Date()) {
-  const remain = Math.max(0, (Number(goal.target) || 0) - (Number(goal.current) || 0));
-  if (!remain) return 0;
-  if (!goal.deadline) return remain;
-  const end = parseISO(goal.deadline);
-  const days = Math.max(1, Math.ceil((end - today) / 86400000));
-  return Math.round((remain / Math.max(1, days / 30.44)) * 100) / 100;
+export function goalRemaining(goal) {
+  return Math.max(0, (Number(goal && goal.target) || 0) - (Number(goal && goal.current) || 0));
 }
 
 export function depositToGoal(state, goal, amount, opts = {}) {
@@ -742,10 +912,20 @@ export function depositToGoal(state, goal, amount, opts = {}) {
   goal.current = Math.round(((Number(goal.current) || 0) + n) * 100) / 100;
   if (goal.current >= goal.target) goal.completed = true;
   if (!opts.recordTx) return { goal, tx: null };
-  let cat = state.categories.find((c) => c.kind === 'uitgave' && /spaar|doel/i.test(c.name))
-    || state.categories.find((c) => c.kind === 'uitgave' && c.name === 'Overig');
+  const wanted = String(goal.category || '').trim();
+  let cat = wanted
+    ? state.categories.find((c) => c.kind === 'uitgave' && c.name.toLowerCase() === wanted.toLowerCase())
+    : null;
+  if (!cat && wanted) {
+    cat = { id: uid(), name: wanted, kind: 'uitgave', budget: 0, monthlyLimit: 0, scope: PERSONAL_SCOPE };
+    state.categories.push(cat);
+  }
   if (!cat) {
-    cat = { id: uid(), name: 'Sparen', kind: 'uitgave', budget: 0, monthlyLimit: 0, scope: goal.scope || 'prive' };
+    cat = state.categories.find((c) => c.kind === 'uitgave' && /spaar|doel/i.test(c.name))
+      || state.categories.find((c) => c.kind === 'uitgave' && c.name === 'Overig');
+  }
+  if (!cat) {
+    cat = { id: uid(), name: 'Sparen', kind: 'uitgave', budget: 0, monthlyLimit: 0, scope: PERSONAL_SCOPE };
     state.categories.push(cat);
   }
   const sourceId = opts.accountId || defaultAccountId(state, goal.scope);
@@ -1127,8 +1307,33 @@ export function netWorth(state) {
   return { accounts, assets, liabilities, total: assets - liabilities };
 }
 
+function personalExportRow(row, vat = false) {
+  if (!row || typeof row !== 'object') return row;
+  const next = { ...row, scope: PERSONAL_SCOPE };
+  if (vat) next.btwRate = 0;
+  return next;
+}
+
 export function exportJSON(state) {
-  return JSON.stringify({ app: 'thp-finance', exportedAt: new Date().toISOString(), data: state }, null, 2);
+  const data = {
+    ...state,
+    scope: 'alles',
+    categories: (state.categories || []).map((c) => personalExportRow(c)),
+    accounts: (state.accounts || []).map((a) => personalExportRow(a)),
+    transactions: (state.transactions || []).map((t) => personalExportRow(t, true)),
+    recurring: (state.recurring || []).map((r) => personalExportRow(r, true)),
+    budgets: (state.budgets || []).map((b) => personalExportRow(b)),
+    goals: (state.goals || []).map((g) => personalExportRow(g)),
+    notes: (state.notes || []).map((n) => personalExportRow(n)),
+    salaries: (state.salaries || []).map((s) => personalExportRow(s))
+  };
+  if (data.settings) {
+    data.settings = { ...data.settings };
+    delete data.settings.taxReservePct;
+    delete data.settings.defaultVatRate;
+    delete data.settings.amountsIncludeBtw;
+  }
+  return JSON.stringify({ app: 'thp-finance', exportedAt: new Date().toISOString(), data }, null, 2);
 }
 
 function csvEscape(value) {
@@ -1162,11 +1367,11 @@ function parseCsv(text) {
 }
 
 export function exportCSV(state) {
-  const header = ['id', 'type', 'bedrag', 'categorie', 'omschrijving', 'datum', 'terugkerend', 'scope', 'btw', 'notitie'];
+  const header = ['id', 'type', 'bedrag', 'categorie', 'omschrijving', 'datum', 'terugkerend', 'notitie'];
   const lines = [header.join(';')];
   for (const tx of state.transactions) {
     const cat = categoryById(state, tx.categoryId);
-    const cells = [tx.id, tx.type, String(tx.amount).replace('.', ','), cat ? cat.name : '', tx.description, tx.date, tx.recurrence || 'eenmalig', tx.scope || 'prive', tx.btwRate || 0, tx.note || ''];
+    const cells = [tx.id, tx.type, String(tx.amount).replace('.', ','), cat ? cat.name : '', tx.description, tx.date, tx.recurrence || 'eenmalig', tx.note || ''];
     lines.push(csvLine(cells));
   }
   return lines.join('\n');
@@ -1174,14 +1379,13 @@ export function exportCSV(state) {
 
 export function exportBudgetCSV(state) {
   syncBudgetRows(state);
-  const header = ['id', 'categorie', 'scope', 'maandlimiet'];
+  const header = ['id', 'categorie', 'maandlimiet'];
   const lines = [header.join(';')];
   for (const b of state.budgets || []) {
     const limit = parseMonthlyLimit(b.monthly_limit !== undefined ? b.monthly_limit : b.monthlyLimit, 0);
     lines.push(csvLine([
       b.id,
       b.category,
-      b.scope || 'prive',
       limit == null ? 'Geen limiet' : String(limit).replace('.', ',')
     ]));
   }
@@ -1200,12 +1404,10 @@ export function importBudgetCSV(state, text) {
   for (const row of rows.slice(1)) {
     const name = String(row[catIdx] || '').trim();
     if (!name) continue;
-    const scope = String(scopeIdx >= 0 ? row[scopeIdx] : 'prive').trim() === 'zakelijk' ? 'zakelijk' : 'prive';
     const limit = parseMonthlyLimit(row[limitIdx], 0);
-    let cat = state.categories.find((c) => c.kind === 'uitgave' && c.name === name && (c.scope || 'prive') === scope)
-      || state.categories.find((c) => c.kind === 'uitgave' && c.name === name);
+    let cat = state.categories.find((c) => c.kind === 'uitgave' && c.name === name);
     if (!cat) {
-      cat = { id: uid(), name, kind: 'uitgave', budget: limit, monthlyLimit: limit, scope };
+      cat = { id: uid(), name, kind: 'uitgave', budget: limit, monthlyLimit: limit, scope: PERSONAL_SCOPE };
       state.categories.push(cat);
     } else setCategoryLimit(cat, limit);
     updated++;
@@ -1263,8 +1465,8 @@ export function importTxCSV(state, text) {
       date,
       recurrence: normalizeRecurrence(recIdx >= 0 ? row[recIdx] : 'eenmalig'),
       note: noteIdx >= 0 ? String(row[noteIdx] || '') : '',
-      scope: String(scopeIdx >= 0 ? row[scopeIdx] : 'prive').trim() === 'zakelijk' ? 'zakelijk' : 'prive',
-      btwRate: Number(String(btwIdx >= 0 ? row[btwIdx] : 0).replace(',', '.')) || 0,
+      scope: PERSONAL_SCOPE,
+      btwRate: 0,
       accountId: null
     };
     const id = idIdx >= 0 ? String(row[idIdx] || '') : '';
@@ -1273,16 +1475,74 @@ export function importTxCSV(state, text) {
     else state.transactions.unshift({ id: isUuid(id) ? id : uid(), recurringId: null, ...payload });
     updated++;
   }
+  syncRepeatingTransactions(state);
+  return updated;
+}
+
+export function exportGoalsCSV(state) {
+  const header = ['id', 'titel', 'categorie', 'doelbedrag', 'huidig', 'streefdatum', 'afgerond', 'notitie'];
+  const lines = [header.join(';')];
+  for (const g of state.goals || []) {
+    lines.push(csvLine([
+      g.id, g.title, g.category || '',
+      String(g.target).replace('.', ','), String(g.current).replace('.', ','),
+      g.deadline || '', g.completed ? 'ja' : 'nee', g.note || ''
+    ]));
+  }
+  return lines.join('\n');
+}
+
+export function looksLikeGoalsCSV(text) {
+  const first = String(text || '').split(/\r?\n/)[0] || '';
+  return /titel|title/i.test(first) && /categorie|category/i.test(first) && /doelbedrag|target/i.test(first);
+}
+
+export function importGoalsCSV(state, text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return 0;
+  const header = rows[0].map((h) => String(h || '').trim().toLowerCase());
+  const idx = (names) => header.findIndex((h) => names.includes(h));
+  const idIdx = idx(['id']);
+  const titleIdx = idx(['titel', 'title']);
+  const catIdx = idx(['categorie', 'category']);
+  const targetIdx = idx(['doelbedrag', 'target', 'target_amount']);
+  const currentIdx = idx(['huidig', 'current', 'current_amount']);
+  const dateIdx = idx(['streefdatum', 'deadline', 'target_date']);
+  const doneIdx = idx(['afgerond', 'completed']);
+  const noteIdx = idx(['notitie', 'note']);
+  if (titleIdx < 0 || targetIdx < 0) return 0;
+  let updated = 0;
+  for (const row of rows.slice(1)) {
+    const title = String(row[titleIdx] || '').trim();
+    const target = Number(String(row[targetIdx] || '').replace(',', '.')) || 0;
+    if (!title || !(target > 0)) continue;
+    const current = Number(String(currentIdx >= 0 ? row[currentIdx] : 0).replace(',', '.')) || 0;
+    const payload = {
+      title,
+      category: catIdx >= 0 ? String(row[catIdx] || '').trim() : '',
+      target,
+      current,
+      deadline: dateIdx >= 0 ? String(row[dateIdx] || '').slice(0, 10) : '',
+      completed: doneIdx >= 0 ? /^(ja|true|1)$/i.test(String(row[doneIdx] || '')) : current >= target,
+      note: noteIdx >= 0 ? String(row[noteIdx] || '') : '',
+      scope: PERSONAL_SCOPE
+    };
+    const id = idIdx >= 0 ? String(row[idIdx] || '') : '';
+    const existing = id ? (state.goals || []).find((g) => g.id === id) : (state.goals || []).find((g) => g.title === title);
+    if (existing) Object.assign(existing, payload);
+    else state.goals.unshift({ id: isUuid(id) ? id : uid(), ...payload });
+    updated++;
+  }
   return updated;
 }
 
 export function exportSalaryCSV(state) {
-  const header = ['id', 'werkgever', 'scope', 'maand', 'uitbetaaldatum', 'bruto', 'netto', 'loonheffing', 'vakantiegeld', 'bonus', 'uren', 'uurloon', 'transactie_id', 'notitie'];
+  const header = ['id', 'werkgever', 'maand', 'uitbetaaldatum', 'bruto', 'netto', 'loonheffing', 'vakantiegeld', 'bonus', 'uren', 'uurloon', 'transactie_id', 'notitie'];
   const lines = [header.join(';')];
   const rows = [...(state.salaries || [])].sort((a, b) => String(b.payMonth).localeCompare(String(a.payMonth)) || String(b.payDate).localeCompare(String(a.payDate)));
   for (const s of rows) {
     const cells = [
-      s.id, s.employer, s.scope || 'prive', s.payMonth, s.payDate,
+      s.id, s.employer, s.payMonth, s.payDate,
       String(s.grossAmount).replace('.', ','), String(s.netAmount).replace('.', ','),
       String(s.taxWithheld).replace('.', ','), String(s.holidayAllowance).replace('.', ','),
       String(s.bonusAmount).replace('.', ','),

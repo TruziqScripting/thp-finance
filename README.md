@@ -1,13 +1,15 @@
 # THP Finance
 
-Persoonlijke en THP-financiën, in dezelfde compacte THP-stijl als **THP Members**.
+Persoonlijke financiën, in dezelfde compacte THP-stijl als **THP Members**.
 
 - Vanilla JS + Vite, PWA (`manifest.webmanifest`)
 - Clash Display + Urbanist, strikt monochroom, licht/donker
 - Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes. Salaris zit onder Overzicht (sub-tab + snelkoppeling)
-- Privé / Zakelijk THP, vaste lasten, vermogen, maandprognose, BTW-reserve
+- Vaste lasten, vermogen, maandprognose en salaris
 - Budgetten met maandlimiet of **zonder maandlimiet** (tracking zonder plafond)
 - Transacties per maand, kwartaal, jaar of alles; herhaling ook **per kwartaal**
+- Herhalende transacties verschijnen automatisch onder Budget → Vaste lasten
+- Doelen zijn een totaaldoel: gespaard, totaal, nog te gaan en voortgang, met categoriekeuze en filter
 - Rekeningen, transacties, salaris, budget, vaste lasten en doelen zijn aan elkaar gekoppeld
 - Lokaal bruikbaar zonder login; optioneel inloggen met hetzelfde THP-account als THP OS / THP Members
 

@@ -164,6 +164,7 @@ main{padding:16px 16px calc(var(--tab-h) + 24px + var(--safe-b));max-width:760px
 
 .goal{padding:16px;margin-bottom:10px}
 .goal-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.goal-badges{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .goal h3{margin:0;font-family:var(--display);font-size:18px;font-weight:600;letter-spacing:-.03em}
 .goal .meta{margin:4px 0 10px;color:var(--mute);font-size:13px}
 .goal-acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}

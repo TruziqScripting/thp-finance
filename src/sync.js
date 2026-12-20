@@ -244,39 +244,39 @@ export async function pushState(state) {
       updated_at: new Date().toISOString()
     };
     const accs = state.accounts.map((a) => rowUser(uid, {
-      id: a.id, name: a.name, type: a.type || 'betaal', scope: a.scope || 'prive',
+      id: a.id, name: a.name, type: a.type || 'betaal', scope: 'prive',
       balance: num(a.balance), notes: a.notes || ''
     }));
     const txs = state.transactions.map((t) => rowUser(uid, {
-      id: t.id, type: t.type, scope: t.scope || 'prive', amount: num(t.amount),
+      id: t.id, type: t.type, scope: 'prive', amount: num(t.amount),
       category: catName(state, t), description: t.description, date: t.date,
-      recurring: normalizeRecurrence(t.recurrence || t.recurring || 'eenmalig'), vat_rate: num(t.btwRate),
+      recurring: normalizeRecurrence(t.recurrence || t.recurring || 'eenmalig'), vat_rate: 0,
       account_id: t.accountId && isUuid(t.accountId) ? t.accountId : null, note: t.note || ''
     }));
     const buds = (state.budgets || []).map((b) => rowUser(uid, {
-      id: b.id, category: b.category, scope: b.scope || 'prive',
+      id: b.id, category: b.category, scope: 'prive',
       monthly_limit: monthlyLimitValue(b.monthly_limit !== undefined ? b.monthly_limit : b.monthlyLimit)
     }));
     const recs = state.recurring.map((r) => rowUser(uid, {
-      id: r.id, name: r.name, type: r.type || 'uitgave', scope: r.scope || 'prive',
+      id: r.id, name: r.name, type: r.type || 'uitgave', scope: 'prive',
       category: catName(state, r), amount: num(r.amount), frequency: normalizeRecurrence(r.frequency || 'maandelijks', 'maandelijks'),
       next_date: r.nextDate, active: r.active !== false, note: r.note || ''
     }));
     const goals = state.goals.map((g) => rowUser(uid, {
-      id: g.id, title: g.title, scope: g.scope || 'prive', target_amount: num(g.target),
+      id: g.id, title: g.title, scope: 'prive', target_amount: num(g.target),
       current_amount: num(g.current), target_date: g.deadline || null, category: g.category || '',
       note: g.note || '', completed: !!g.completed
     }));
     const notes = state.notes.map((n) => rowUser(uid, {
       id: n.id, title: n.title || 'Zonder titel', content: n.body || n.content || '',
-      tag: (n.tags || []).join(', ') || (n.scope === 'zakelijk' ? 'THP' : ''),
+      tag: (n.tags || []).join(', '),
       pinned: !!n.pinned, created_at: stamp(n.createdAt)
     }));
     const txIds = new Set(txs.map((t) => t.id));
     const salaries = (state.salaries || []).map((s) => rowUser(uid, {
       id: s.id,
       employer: s.employer || '',
-      scope: s.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+      scope: 'prive',
       pay_month: s.payMonth,
       pay_date: s.payDate,
       gross_amount: num(s.grossAmount),
@@ -404,7 +404,7 @@ export async function pullState(localState) {
         const tags = String(n.tag || '').split(',').map((t) => t.trim()).filter(Boolean);
         return {
           id: n.id, title: n.title, body: n.content || '', pinned: !!n.pinned, tags,
-          scope: prev ? prev.scope : (/thp|zakelijk/i.test((n.tag || '') + ' ' + n.title) ? 'zakelijk' : 'prive'),
+          scope: 'prive',
           createdAt: Date.parse(n.created_at) || Date.now(),
           updatedAt: Date.parse(n.updated_at) || Date.now()
         };
@@ -412,7 +412,7 @@ export async function pullState(localState) {
       salaries: (salaries.data || []).map((s) => ({
         id: s.id,
         employer: s.employer || '',
-        scope: s.scope === 'zakelijk' ? 'zakelijk' : 'prive',
+        scope: 'prive',
         payMonth: s.pay_month,
         payDate: dateOnly(s.pay_date),
         grossAmount: num(s.gross_amount),
