@@ -456,7 +456,7 @@ checks.push(
   ['annual renewals include yearly and quarterly posts', renewals.some((r) => r.name === 'Domein + hosting THP' && r.frequency === 'jaarlijks') && renewals.some((r) => r.name === 'Aansprakelijkheidsverzekering' && r.frequency === 'quarterly')],
   ['year trend december matches month totals', trendDec && trendDec.income === decTotals.income && trendDec.expense === decTotals.expense && trendDec.net === decTotals.net],
   ['year trend totals match month sums', Math.abs(trend2026.totalIn - trend2026.months.reduce((s, m) => s + m.income, 0)) < 0.001 && Math.abs(trend2026.net - (trend2026.totalIn - trend2026.totalOut)) < 0.001],
-  ['year trend future january matches month totals', trendJan2027.income === monthTotals(featureSeed, '2027-01').income && trendJan2027.expense === monthTotals(featureSeed, '2027-01').expense && trendJan2027.net === monthTotals(featureSeed, '2027-01').net],
+  ['year trend skips synthetic future january', trendJan2027.income === 0 && trendJan2027.expense === 0 && trendJan2027.rows === 0],
   ['year trend exposes average save rate and monthly average', Number.isFinite(trend2026.avgSaveRate) && Number.isFinite(trend2026.avgPerMonth)],
   ['split preview converts percent and euro pots', splitPreview.allocated === 450 && splitPreview.remaining === 1550 && splitPreview.pots[0].euro === 200],
   ['split apply credits goal without expense inflation', !!splitApplied && splitGoal.current === splitGoalBefore + 200 && monthTotals(splitSeed, '2026-12').expense === splitExpenseBefore],
@@ -512,10 +512,7 @@ checks.push(
   ['year trend past november stays actual without projection', forecastNov.income === actualNov.income && forecastNov.expense === actualNov.expense && forecastNov.projectedIncome === 0 && forecastNov.projectedExpense === 0 && forecastNov.isForecast === false],
   ['year trend booking insurance removes december projection', bookedForecastDec.projectedExpense === 0 && bookedForecastDec.expense === bookedActualDec.expense && bookedForecastDec.forecastPartial === false],
   ['year trend future december in same year uses stored plus planned posts', decAsFuture.actualIncome === decAsFutureActual.income && decAsFuture.projectedExpense >= 148.5 && decAsFuture.isForecast === true && decAsFuture.income >= decAsFutureActual.income],
-  ['year trend actual 2027 matches month totals', actual2027.months.every((m) => {
-    const totals = monthTotals(forecast2027Seed, m.month);
-    return m.income === totals.income && m.expense === totals.expense && m.net === totals.net;
-  })],
+  ['year trend actual 2027 stays empty without stored rows', actual2027.months.every((m) => m.income === 0 && m.expense === 0 && m.rows === 0)],
   ['year trend 2027 january keeps repeating posts in actual and adds only unbooked insurance', jan2027.actualIncome === 3250 && jan2027.projectedIncome === 0 && Math.abs(jan2027.actualExpense - 1277.97) < 0.001 && Math.abs(jan2027.projectedExpense - 148.5) < 0.001 && Math.abs(jan2027.expense - (1277.97 + 148.5)) < 0.001 && jan2027.isForecast === true],
   ['year trend 2027 march includes yearly domain hosting', Math.abs(mar2027.actualExpense - 1232.97) < 0.001 && Math.abs(mar2027.projectedExpense - (148.5 + 96)) < 0.001 && Math.abs(mar2027.expense - (monthlyOut2027 + 96)) < 0.001],
   ['year trend 2027 april includes quarterly insurance once', Math.abs(apr2027.actualExpense - 1277.97) < 0.001 && Math.abs(apr2027.projectedExpense - 148.5) < 0.001 && Math.abs(apr2027.expense - (monthlyOut2027 + 45)) < 0.001],
@@ -557,24 +554,23 @@ saveRecurring(alignState, {
   name: 'Auto Tanken', amount: 80, type: 'uitgave', categoryId: alignVervoer.id, category: 'Vervoer',
   frequency: 'maandelijks', nextDate: '2027-01-10', scope: 'prive', btwRate: 0, active: true, note: ''
 });
-const alignMonths = ['2026-12', '2027-01', '2027-02'];
-const alignActualMatches = alignMonths.every((month) => {
-  const year = Number(month.slice(0, 4));
-  const row = yearTrend(alignState, year, { today: alignToday, includeForecast: false }).months.find((m) => m.month === month);
-  const totals = monthTotals(alignState, month);
-  const saveRate = totals.income ? Math.round((totals.net / totals.income) * 100) : 0;
-  return row && row.income === totals.income && row.expense === totals.expense && row.net === totals.net && row.saveRate === saveRate;
-});
+const alignDecTotals = monthTotals(alignState, '2026-12');
+const alignDecActual = yearTrend(alignState, 2026, { today: alignToday, includeForecast: false }).months.find((m) => m.month === '2026-12');
 const alignJanTotals = monthTotals(alignState, '2027-01');
+const alignFebTotals = monthTotals(alignState, '2027-02');
 const alignJanForecast = yearTrend(alignState, 2027, { today: alignToday, includeForecast: true }).months.find((m) => m.month === '2027-01');
 const alignJanActual = yearTrend(alignState, 2027, { today: alignToday, includeForecast: false }).months.find((m) => m.month === '2027-01');
+const alignFebActual = yearTrend(alignState, 2027, { today: alignToday, includeForecast: false }).months.find((m) => m.month === '2027-02');
 const alignRepeatingCovered = ['Werk', 'Zorgtoeslag', 'CZ Zorg', 'AllianzDirect'].every((name) => alignJanTotals.rows.some((row) => row.description === name));
 const alignHasAutoTankenTx = alignJanTotals.rows.some((row) => row.description === 'Auto Tanken');
 const alignHasAutoTankenRec = alignState.recurring.some((rec) => rec.name === 'Auto Tanken');
+const alignJanStoredOnly = alignJanActual.income === 0 && alignJanActual.expense === 0 && alignJanActual.rows === 0;
+const alignFebStoredOnly = alignFebActual.income === 0 && alignFebActual.expense === 0 && alignFebActual.rows === 0;
 
 checks.push(
-  ['year trend actual matches month totals for current and future months', alignActualMatches],
-  ['year trend actual 2027 january includes repeating salary and insurance', alignJanActual.income === 2920 && alignJanActual.expense === 207 && alignRepeatingCovered && !alignHasAutoTankenTx],
+  ['year trend actual current month still matches month totals', alignDecActual && alignDecActual.income === alignDecTotals.income && alignDecActual.expense === alignDecTotals.expense && alignDecActual.net === alignDecTotals.net],
+  ['year trend actual future months include only stored transactions', alignJanStoredOnly && alignFebStoredOnly && alignRepeatingCovered && alignJanTotals.income === 2920 && alignJanTotals.expense === 207 && alignFebTotals.income === 2920 && alignFebTotals.expense === 207],
+  ['year trend actual 2027 january skips repeating posts from earlier months', alignJanActual.income === 0 && alignJanActual.expense === 0 && !alignHasAutoTankenTx],
   ['year trend forecast 2027 does not double count repeating posts already in month totals', alignJanForecast.actualIncome === alignJanTotals.income && alignJanForecast.actualExpense === alignJanTotals.expense && alignJanForecast.projectedIncome === 0 && Math.abs(alignJanForecast.projectedExpense - 80) < 0.001],
   ['year trend forecast 2027 adds recurring-only Auto Tanken once', alignHasAutoTankenRec && Math.abs(alignJanForecast.income - alignJanTotals.income) < 0.001 && Math.abs(alignJanForecast.expense - (alignJanTotals.expense + 80)) < 0.001]
 );

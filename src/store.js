@@ -1511,6 +1511,12 @@ export function upcomingAnnualRenewals(state, today = new Date(), monthsAhead = 
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
 }
 
+function storedMonthTotals(state, month) {
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const { start, end } = periodBounds(month, startDay);
+  return totalsFromRows(storedInBounds(scopedState(state).transactions, start, end).map((tx) => decorateOccurrence(tx, tx.date)));
+}
+
 function resolveYearTrendOptions(options) {
   if (options instanceof Date) return { today: options, includeForecast: false };
   if (options && typeof options === 'object') {
@@ -1598,7 +1604,7 @@ export function yearTrend(state, year, options = {}) {
     const key = y + '-' + String(m).padStart(2, '0');
     const future = key > current;
     const past = key < current;
-    const totals = monthTotals(state, key);
+    const totals = (!includeForecast && future) ? storedMonthTotals(state, key) : monthTotals(state, key);
     const actualIncome = totals.income;
     const actualExpense = totals.expense;
     let projectedIncome = 0;

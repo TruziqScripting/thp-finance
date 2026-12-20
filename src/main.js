@@ -353,7 +353,7 @@ function viewTrends() {
     ? (futureYear
       ? year + ' · prognose o.b.v. vaste inkomsten en uitgaven'
       : year + ' · echte transacties + aankomende vaste posten')
-    : year + ' · gelijk aan je maandoverzicht';
+    : year + ' · echte transacties, zonder toekomstprojectie';
   const avgHint = forecast
     ? 'Gemiddelde per maand met echte of verwachte bedragen.'
     : 'Gemiddelde per maand met echte transacties.';
