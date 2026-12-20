@@ -1,0 +1,47 @@
+import { isUuid, euro, parseAmount } from '../src/format.js';
+import {
+  monthForecast, monthTotals, netWorth, occurrencesInMonth, seedState, taxReserve
+} from '../src/store.js';
+
+const state = seedState();
+const dec = monthTotals(state, '2026-12');
+const nov = monthTotals(state, '2026-11');
+const salary = state.transactions.find((t) => t.description === 'Salaris december');
+const weekly = { ...salary, recurrence: 'wekelijks', date: '2026-12-01' };
+const forecast = monthForecast(state, '2026-12', new Date('2026-12-19'));
+const worth = netWorth(state);
+const tax = taxReserve(state, '2026-12');
+const ids = [
+  ...state.categories, ...state.transactions, ...state.accounts, ...state.recurring,
+  ...state.goals, ...state.notes, ...state.budgets
+].map((x) => x.id);
+
+const checks = [
+  ['euro format', euro(1250) === '€\u00a01.250,00' || euro(1250).includes('1.250,00')],
+  ['parse dutch amount', parseAmount('1.250,50') === 1250.5],
+  ['december has income', dec.income > 3000],
+  ['december has expenses', dec.expense > 1000],
+  ['november has rows', nov.rows.length > 0],
+  ['monthly salary in january', occurrencesInMonth(salary, '2027-01').length === 1],
+  ['weekly expands', occurrencesInMonth(weekly, '2026-12').length >= 4],
+  ['leisure over budget', (dec.byCat[state.categories.find((c) => c.name === 'Vrije tijd').id] || 0) > 160],
+  ['all ids are uuid', ids.every(isUuid)],
+  ['forecast has upcoming', forecast.upcoming.length > 0],
+  ['net worth positive', worth.total > 0],
+  ['tax reserve computed', tax.btwReserve >= 0 && tax.taxReserve >= 0],
+  ['zakelijk scope exists', state.transactions.some((t) => t.scope === 'zakelijk')]
+];
+
+let failed = 0;
+for (const [name, ok] of checks) {
+  console.log((ok ? 'ok' : 'FAIL') + '  ' + name);
+  if (!ok) failed++;
+}
+if (failed) {
+  console.error(failed + ' checks failed');
+  process.exit(1);
+}
+console.log('all checks passed');
+console.log('dec', { income: dec.income, expense: dec.expense, net: dec.net, rows: dec.rows.length });
+console.log('forecast', { expectedNet: forecast.expectedNet, upcoming: forecast.upcoming.length });
+console.log('worth', worth.total, 'tax', tax.taxReserve);

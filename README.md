@@ -1,0 +1,32 @@
+# THP Finance
+
+Persoonlijke en THP-financiën, in dezelfde compacte THP-stijl als **THP Members**.
+
+- Vanilla JS + Vite, PWA (`manifest.webmanifest`)
+- Clash Display + Urbanist, strikt monochroom, licht/donker
+- Vijf tabs: Overzicht, Transacties, Budget, Doelen, Notes
+- Privé / Zakelijk, vaste lasten, vermogen, maandprognose, BTW-reserve
+- Lokaal bruikbaar zonder login; optioneel inloggen met hetzelfde THP-account als THP OS / THP Members
+
+## Starten
+
+```bash
+npm install
+npm run dev
+```
+
+Daarna: `npm run build` en `npm run preview`.
+
+Live: [https://truziqscripting.github.io/thp-finance/](https://truziqscripting.github.io/thp-finance/). De productiebuild gebruikt `base: '/thp-finance/'`.
+
+## THP Cloud
+
+`public/config.js` wijst naar het bestaande THP Supabase-project. De publishable key is publiek; rijen zijn afgeschermd met RLS (`auth.uid() = user_id`).
+
+Inloggen: e-mailcode of magic link, alleen voor bestaande THP-accounts. Zonder login blijft de app lokaal werken. Na inloggen laadt de app de tabellen `finance_accounts`, `finance_transactions`, `finance_budgets`, `finance_recurring`, `finance_goals`, `finance_notes` en `finance_settings`. Wijzigingen gaan automatisch naar de cloud. Lokale items van vóór het inloggen upload je met **Lokale data uploaden naar cloud**.
+
+Het live schema staat ter documentatie in `supabase/migrations/20261220_thp_finance.sql`. De tabellen bestaan al op het THP-project; voer die SQL niet opnieuw uit tegen productie.
+
+## Data
+
+Bij het eerste bezoek laadt de app voorbeelddata voor december 2026. Via Instellingen kun je thema wisselen, JSON/CSV exporteren, een back-up importeren, voorbeelddata laden of de app legen.

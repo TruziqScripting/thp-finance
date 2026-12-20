@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>THP Finance</title>
+<meta name="description" content="THP – The Heart Pulse, persoonlijke en THP-financiën">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="%BASE_URL%manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%icons/favicon-32-v5.png">
+<link rel="icon" type="image/png" sizes="16x16" href="%BASE_URL%icons/favicon-16-v5.png">
+<link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%icons/apple-touch-icon-v5.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="THP Finance">
+<script src="%BASE_URL%theme.js"></script>
+<script src="%BASE_URL%config.js"></script>
+<style>html,body{background:#FFFFFF;margin:0}html[data-theme=dark],html[data-theme=dark] body{background:#000000}</style>
+<link rel="preload" href="%BASE_URL%assets/fonts/Urbanist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="%BASE_URL%assets/fonts/ClashDisplay-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="%BASE_URL%fonts.css">
+</head>
+<body>
+<div class="edge-strip" aria-hidden="true"></div>
+<div class="shell">
+  <header class="topbar" id="topbar">
+    <a class="brand" href="#/overzicht" aria-label="THP Finance">
+      <span class="logo top-mark" aria-hidden="true"></span>
+      <span class="brand-name">THP Finance</span>
+    </a>
+    <button class="sync-badge" id="syncBadge" type="button" aria-label="Synchronisatiestatus">Lokaal</button>
+    <button class="btn btn-outline btn-sm top-login" id="loginBtn" type="button" aria-label="Inloggen met THP-account"><span class="login-short">Inloggen</span><span class="login-full">Inloggen met THP-account</span></button>
+    <button class="icon-btn" id="settingsBtn" type="button" aria-label="Instellingen">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+  <main id="app" tabindex="-1"><div class="boot"><span class="logo boot-mark" aria-hidden="true"></span></div></main>
+</div>
+<nav class="tabbar" id="tabbar" aria-label="Hoofdnavigatie"></nav>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
