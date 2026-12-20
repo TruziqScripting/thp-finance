@@ -1295,6 +1295,9 @@ document.body.addEventListener('click', async (e) => {
   if (t.dataset.tab === 'transacties') {
     txCat = 'alles';
     txCatFromBudget = false;
+    if (route === 'transacties' && (location.hash || '#/transacties') === '#/transacties') {
+      render();
+    }
   } else if (t.dataset.tab) {
     txCatFromBudget = false;
   }
