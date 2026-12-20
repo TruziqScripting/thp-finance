@@ -229,5 +229,6 @@ main{padding:16px 16px calc(var(--tab-h) + 24px + var(--safe-b));max-width:760px
 .acc-bal{font-family:var(--display);font-size:22px;font-weight:600;letter-spacing:-.03em}
 .paused{opacity:.55}
 .login-lead{margin:0 0 12px;color:var(--sec);font-size:14.5px;line-height:1.45}
+.login-seg{margin:0 0 14px}
 .sent{display:flex;align-items:center;gap:8px;font-weight:650}
 .code-in{letter-spacing:.28em;font-variant-numeric:tabular-nums;text-align:center}

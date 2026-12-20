@@ -9,7 +9,7 @@ import {
 } from './store.js';
 import {
   getSyncState, initSync, markPendingUpload, onSync, pullState, pushState, schedulePush,
-  sendLoginLink, signOutCloud, verifyLoginCode
+  sendLoginLink, signInWithPassword, signOutCloud, verifyLoginCode
 } from './sync.js';
 import { closeSheet, openSheet, toast, ui } from './ui.js';
 
@@ -595,31 +595,94 @@ function openAcc(a) {
   });
 }
 
-function openLogin() {
+function openLogin(mode = 'pw', emailPrefill = '') {
   const wrap = openSheet(`
     <span class="sh-t">Inloggen met THP-account</span>
-    <p class="login-lead">Gebruik hetzelfde e-mailadres als bij THP OS en THP Members. Je krijgt een code en een inloglink. De app blijft lokaal bruikbaar zonder account.</p>
-    <form class="form" id="loginForm" style="padding:0">
-      ${field('E-mail', `<input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" required placeholder="naam@voorbeeld.nl">`)}
+    <p class="login-lead">Gebruik hetzelfde THP-account als bij THP OS en THP Members. De app blijft lokaal bruikbaar zonder account.</p>
+    <div class="seg login-seg" role="tablist" aria-label="Inlogmethode">
+      <button type="button" role="tab" data-login-mode="pw">Wachtwoord</button>
+      <button type="button" role="tab" data-login-mode="code">E-mailcode</button>
+    </div>
+    <div id="loginBody"></div>`);
+  const body = wrap.querySelector('#loginBody');
+  const emailOk = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const currentEmail = () => String((body.querySelector('[name=email]') || {}).value || '').trim();
+  const setMode = (next) => {
+    wrap.querySelectorAll('[data-login-mode]').forEach((btn) => {
+      const on = btn.dataset.loginMode === next;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  };
+  const focusEmail = () => {
+    const input = body.querySelector('[name=email]');
+    if (input) setTimeout(() => input.focus(), 40);
+  };
+  const paintPassword = (email = '') => {
+    setMode('pw');
+    body.innerHTML = `<form class="form" id="pwForm" style="padding:0" autocomplete="on">
+      ${field('E-mailadres', `<input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" required placeholder="naam@voorbeeld.nl" value="${esc(email)}">`)}
+      ${field('Wachtwoord', `<input name="password" type="password" autocomplete="current-password" required>`)}
+      <p class="err" id="loginErr"></p>
+      <button class="btn btn-primary btn-block" type="submit">Inloggen</button>
+      <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
+    </form>`;
+    body.querySelector('#pwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const email = String(fd.get('email') || '').trim().toLowerCase();
+      const password = String(fd.get('password') || '');
+      const err = body.querySelector('#loginErr');
+      if (!emailOk(email)) { err.textContent = 'Vul een geldig e-mailadres in.'; return; }
+      if (!password) { err.textContent = 'Vul je wachtwoord in.'; return; }
+      const btn = e.target.querySelector('[type=submit]');
+      btn.disabled = true; btn.textContent = 'Inloggen'; err.textContent = '';
+      try {
+        await signInWithPassword(email, password);
+        closeSheet();
+        await afterLogin();
+        toast('Ingelogd met THP-account');
+      } catch (ex) {
+        err.textContent = ex.message || 'Onjuist e-mailadres of wachtwoord.';
+        btn.disabled = false; btn.textContent = 'Inloggen';
+      }
+    });
+    focusEmail();
+  };
+  const paintCode = (email = '') => {
+    setMode('code');
+    body.innerHTML = `<form class="form" id="loginForm" style="padding:0">
+      ${field('E-mailadres', `<input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" required placeholder="naam@voorbeeld.nl" value="${esc(email)}">`)}
       <p class="err" id="loginErr"></p>
       <button class="btn btn-primary btn-block" type="submit">Stuur inloglink</button>
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
-    </form>`);
-  wrap.querySelector('#loginForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const email = String(new FormData(e.target).get('email') || '').trim().toLowerCase();
-    const err = wrap.querySelector('#loginErr');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = 'Vul een geldig e-mailadres in.'; return; }
-    const btn = e.target.querySelector('[type=submit]');
-    btn.disabled = true; btn.textContent = 'Versturen'; err.textContent = '';
-    try {
-      await sendLoginLink(email);
-      openCodeStep(email);
-    } catch (ex) {
-      err.textContent = ex.message || 'Kon geen inloglink versturen.';
-      btn.disabled = false; btn.textContent = 'Stuur inloglink';
-    }
+    </form>`;
+    body.querySelector('#loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = String(new FormData(e.target).get('email') || '').trim().toLowerCase();
+      const err = body.querySelector('#loginErr');
+      if (!emailOk(email)) { err.textContent = 'Vul een geldig e-mailadres in.'; return; }
+      const btn = e.target.querySelector('[type=submit]');
+      btn.disabled = true; btn.textContent = 'Versturen'; err.textContent = '';
+      try {
+        await sendLoginLink(email);
+        openCodeStep(email);
+      } catch (ex) {
+        err.textContent = ex.message || 'Kon geen inloglink versturen.';
+        btn.disabled = false; btn.textContent = 'Stuur inloglink';
+      }
+    });
+    focusEmail();
+  };
+  wrap.querySelector('.login-seg').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-login-mode]');
+    if (!btn) return;
+    const email = currentEmail();
+    if (btn.dataset.loginMode === 'code') paintCode(email);
+    else paintPassword(email);
   });
+  if (mode === 'code') paintCode(emailPrefill);
+  else paintPassword(emailPrefill);
 }
 
 function openCodeStep(email) {

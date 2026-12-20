@@ -129,11 +129,15 @@ function bindSharedAuthSync() {
   });
 }
 
-function authMessage(error, fallback) {
+function authMessage(error, fallback, kind) {
   const msg = (error && error.message) || '';
+  if (kind === 'password' && /invalid login credentials|invalid_credentials|invalid email or password/i.test(msg)) {
+    return 'Onjuist e-mailadres of wachtwoord.';
+  }
+  if (/email not confirmed/i.test(msg)) return 'Dit e-mailadres is nog niet bevestigd.';
   if (/signups not allowed|user not found|otp_disabled/i.test(msg)) return 'Dit e-mailadres hoort niet bij een THP-account.';
   if (/rate|too many|seconds/i.test(msg)) return 'Even wachten en daarna opnieuw proberen.';
-  if (/expired|invalid/i.test(msg)) return 'Code ongeldig of verlopen.';
+  if (/expired|invalid/i.test(msg)) return kind === 'password' ? 'Onjuist e-mailadres of wachtwoord.' : 'Code ongeldig of verlopen.';
   return fallback || 'Inloggen mislukt.';
 }
 
@@ -166,6 +170,16 @@ export async function initSync() {
   });
   setStatus(user ? 'cloud' : 'lokaal');
   return getSyncState();
+}
+
+export async function signInWithPassword(email, password) {
+  const sb = getClient();
+  if (!sb) throw new Error('THP Cloud is niet geconfigureerd.');
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(authMessage(error, 'Onjuist e-mailadres of wachtwoord.', 'password'));
+  user = data.user;
+  setStatus('cloud');
+  return data;
 }
 
 export async function sendLoginLink(email) {
