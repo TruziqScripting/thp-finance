@@ -1356,13 +1356,24 @@ function splitDraftPots() {
   return pots;
 }
 
+function splitAmountFieldValue(amount) {
+  return String(amount).replace('.', ',');
+}
+
+function splitNetSummaryHtml() {
+  const totals = monthTotals(state);
+  const leftover = Math.max(0, Math.round((totals.income - totals.expense) * 100) / 100);
+  return `<p class="split-net" id="splitNet">Inkomen ${esc(euro(totals.income))} − Uitgaven ${esc(euro(totals.expense))} = ${esc(euro(leftover))} over</p>`;
+}
+
 function splitSheetHtml(amount, pots) {
   const preview = previewIncomeSplit(amount, pots);
   return `
     <span class="sh-t">Inkomen verdelen</span>
     <p class="login-lead">Verdeel een bedrag over je doelen en spaarrekening. Dit is een interne storting: doelen en rekeningen wijzigen, zonder extra uitgave in je maandtotalen.</p>
     <form class="form" id="splitForm" style="padding:0">
-      ${field('Te verdelen bedrag (€)', `<input name="amount" inputmode="decimal" value="${esc(String(amount).replace('.', ','))}" required>`)}
+      ${field('Te verdelen bedrag (€)', `<input name="amount" inputmode="decimal" value="${esc(splitAmountFieldValue(amount))}" required>`)}
+      ${splitNetSummaryHtml()}
       <div class="split-pots">${pots.length ? pots.map((p) => {
         const row = preview.pots.find((x) => x.id === p.id) || { euro: 0 };
         return `<div class="split-pot" data-split-pot="${esc(p.id)}" data-kind="${esc(p.kind)}">
@@ -1382,6 +1393,7 @@ function splitSheetHtml(amount, pots) {
       </div>
       <p class="err" id="splitErr"></p>
       <button class="btn btn-primary btn-block" type="submit" ${pots.length ? '' : 'disabled'}>Verdeling toepassen</button>
+      <button class="btn btn-outline btn-block" type="button" data-split-reset>Resetten</button>
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
     </form>`;
 }
@@ -1413,6 +1425,26 @@ function refreshSplitPreview(wrap) {
   return preview;
 }
 
+function resetSplitSheet(wrap) {
+  wrap.querySelectorAll('[data-split-pot] input').forEach((input) => {
+    input.value = '';
+    input.placeholder = '0';
+  });
+  wrap.querySelectorAll('[data-split-pot]').forEach((pot) => {
+    pot.querySelectorAll('[data-split-mode]').forEach((btn) => {
+      btn.classList.toggle('on', btn.dataset.splitMode === 'pct');
+    });
+  });
+  const amountInput = wrap.querySelector('[name=amount]');
+  if (amountInput) amountInput.value = splitAmountFieldValue(suggestedSplitAmount(state));
+  const err = wrap.querySelector('#splitErr');
+  if (err) err.textContent = '';
+  state.settings = state.settings || {};
+  state.settings.splitPreset = null;
+  persist();
+  refreshSplitPreview(wrap);
+}
+
 function openSplitSheet() {
   const amount = suggestedSplitAmount(state);
   const pots = splitDraftPots();
@@ -1427,6 +1459,7 @@ function openSplitSheet() {
       refreshSplitPreview(wrap);
     });
   });
+  wrap.querySelector('[data-split-reset]')?.addEventListener('click', () => resetSplitSheet(wrap));
   wrap.querySelector('#splitForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const draft = readSplitForm(wrap);

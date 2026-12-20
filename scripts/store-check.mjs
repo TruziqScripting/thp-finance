@@ -414,6 +414,37 @@ const splitApplied = applyIncomeSplit(splitSeed, {
   ]
 });
 const splitRound = normalize(JSON.parse(JSON.stringify(splitSeed)));
+const splitNet = Math.max(0, Math.round((decTotals.income - decTotals.expense) * 100) / 100);
+const overspentSeed = seedState();
+const overspentPay = overspentSeed.accounts.find((a) => a.type === 'betaal');
+overspentSeed.transactions.push({
+  id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  type: 'uitgave',
+  amount: decTotals.income,
+  categoryId: overspentSeed.categories.find((c) => c.kind === 'uitgave').id,
+  category: 'Overig',
+  description: 'Extra uitgave boven inkomen',
+  date: '2026-12-19',
+  recurrence: 'eenmalig',
+  note: '',
+  scope: 'prive',
+  btwRate: 0,
+  accountId: overspentPay.id
+});
+const overspentTotals = monthTotals(overspentSeed, '2026-12');
+const resetPresetSeed = seedState();
+const resetPresetGoal = resetPresetSeed.goals.find((g) => g.title === 'Noodbuffer');
+const resetPresetSav = resetPresetSeed.accounts.find((a) => a.type === 'spaar');
+applyIncomeSplit(resetPresetSeed, {
+  amount: 2000,
+  pots: [
+    { id: resetPresetGoal.id, kind: 'goal', mode: 'pct', value: 10 },
+    { id: resetPresetSav.id, kind: 'savings', mode: 'eur', value: 250 }
+  ]
+});
+const resetPresetBefore = resetPresetSeed.settings.splitPreset;
+resetPresetSeed.settings.splitPreset = null;
+const resetPresetRound = normalize(JSON.parse(JSON.stringify(resetPresetSeed)));
 
 checks.push(
   ['free to spend uses actual plus upcoming income and expenses', spend.income === spendForecast.totals.income + spendForecast.upIn && spend.expenses === Math.round((spendForecast.totals.expense + spendForecast.upOut) * 100) / 100],
@@ -431,7 +462,9 @@ checks.push(
   ['split apply credits goal without expense inflation', !!splitApplied && splitGoal.current === splitGoalBefore + 200 && monthTotals(splitSeed, '2026-12').expense === splitExpenseBefore],
   ['split apply transfers checking to savings', splitPay.balance === Math.round((splitPayBefore - 450) * 100) / 100 && splitSav.balance === Math.round((splitSavBefore + 250) * 100) / 100],
   ['split preset survives local normalize', splitRound.settings.splitPreset && splitRound.settings.splitPreset.amount === 2000 && splitRound.settings.splitPreset.pots.length === 2],
-  ['suggested split amount uses month income', suggestedSplitAmount(featureSeed, '2026-12') === decTotals.income]
+  ['suggested split amount uses month income minus expenses', suggestedSplitAmount(featureSeed, '2026-12') === splitNet && splitNet === Math.max(0, decTotals.net) && splitNet < decTotals.income],
+  ['suggested split amount floors at 0 when expenses cover income', overspentTotals.income > 0 && overspentTotals.expense >= overspentTotals.income && suggestedSplitAmount(overspentSeed, '2026-12') === 0],
+  ['resetting splitPreset stays empty after normalize', !!resetPresetBefore && resetPresetBefore.pots.length === 2 && resetPresetRound.settings.splitPreset == null]
 );
 
 const forecastToday = new Date('2026-12-20');

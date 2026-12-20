@@ -1659,7 +1659,7 @@ export function yearTrend(state, year, options = {}) {
 
 export function suggestedSplitAmount(state, month = state.month) {
   const totals = monthTotals(state, month);
-  if (totals.income > 0) return roundMoney(totals.income);
+  if (totals.income > 0) return Math.max(0, roundMoney(totals.income - totals.expense));
   const lastIncome = storedTransactions(state).find((tx) => normalizeTxType(tx.type) === 'inkomst');
   if (lastIncome && lastIncome.amount > 0) return roundMoney(lastIncome.amount);
   const preset = state.settings && state.settings.splitPreset;
