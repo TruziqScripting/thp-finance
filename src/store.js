@@ -18,6 +18,17 @@ export function normalizeRecurrence(value, fallback = 'eenmalig') {
   return fallback;
 }
 
+export function normalizeTxType(value) {
+  const s = String(value || '').trim().toLowerCase();
+  if (s === 'inkomst' || s === 'income' || s === 'inkomsten' || s === 'in') return 'inkomst';
+  return 'uitgave';
+}
+
+export function normalizeTxAmount(value) {
+  const n = Math.abs(Number(value) || 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export function recurLabel(value) {
   const id = normalizeRecurrence(value);
   return (RECUR.find((r) => r.id === id) || {}).label || id;
@@ -435,7 +446,8 @@ export function normalize(data) {
       accountId: tx.accountId ? remap(tx.accountId) : null,
       scope: inferScope(tx),
       btwRate: Number(tx.btwRate ?? tx.vat_rate) || 0,
-      amount: Number(tx.amount) || 0,
+      type: normalizeTxType(tx.type),
+      amount: normalizeTxAmount(tx.amount),
       recurrence: normalizeRecurrence(tx.recurrence || tx.recurring || 'eenmalig'),
       recurringId: (tx.recurringId || tx.recurring_id) ? remap(tx.recurringId || tx.recurring_id) : null
     };
@@ -449,7 +461,8 @@ export function normalize(data) {
       category: r.category || (cat && cat.name) || 'Overig',
       scope: inferScope(r),
       active: r.active !== false,
-      amount: Number(r.amount) || 0,
+      type: normalizeTxType(r.type),
+      amount: normalizeTxAmount(r.amount),
       frequency: normalizeRecurrence(r.frequency || 'maandelijks', 'maandelijks'),
       btwRate: Number(r.btwRate) || 0,
       accountId: r.accountId ? remap(r.accountId) : null
@@ -613,7 +626,7 @@ export function applyTxToBalance(state, tx, factor = 1) {
   const acc = state.accounts.find((a) => a.id === tx.accountId);
   if (!acc) return;
   const amount = (Number(tx.amount) || 0) * factor;
-  const income = tx.type === 'inkomst';
+  const income = normalizeTxType(tx.type) === 'inkomst';
   const delta = (acc.liability || acc.type === 'schuld')
     ? (income ? -amount : amount)
     : (income ? amount : -amount);
@@ -639,7 +652,7 @@ function namesAlign(a, b) {
 function repeatingMatch(rec, tx) {
   if (!rec || !tx) return false;
   return namesAlign(rec.name, tx.description)
-    && (rec.type || 'uitgave') === (tx.type || 'uitgave')
+    && normalizeTxType(rec.type) === normalizeTxType(tx.type)
     && (rec.scope || 'prive') === (tx.scope || 'prive')
     && sameAmount(rec.amount, tx.amount)
     && normalizeRecurrence(rec.frequency, 'maandelijks') === normalizeRecurrence(tx.recurrence, 'eenmalig');
@@ -778,7 +791,13 @@ export function removeRecurring(state, id) {
 }
 
 export function saveTransaction(state, payload, existing) {
-  payload = { ...payload, scope: PERSONAL_SCOPE, btwRate: 0 };
+  payload = {
+    ...payload,
+    type: normalizeTxType(payload && payload.type),
+    amount: normalizeTxAmount(payload && payload.amount),
+    scope: PERSONAL_SCOPE,
+    btwRate: 0
+  };
   const previous = existing ? { ...existing } : null;
   if (existing) {
     applyTxToBalance(state, existing, -1);
@@ -998,20 +1017,123 @@ export function occurrencesInMonth(tx, month) {
   return [];
 }
 
+function decorateOccurrence(tx, occurrenceDate) {
+  const date = occurrenceDate || tx.date;
+  return {
+    ...tx,
+    type: normalizeTxType(tx.type),
+    amount: normalizeTxAmount(tx.amount),
+    occurrenceDate: date,
+    occurrenceId: (tx.id || '') + '@' + date
+  };
+}
+
+function sortOccurrences(rows) {
+  return rows.sort((a, b) => (a.occurrenceDate < b.occurrenceDate ? 1 : a.occurrenceDate > b.occurrenceDate ? -1 : 0));
+}
+
+function exactTxMatch(a, b) {
+  return namesAlign(a.description, b.description)
+    && normalizeTxType(a.type) === normalizeTxType(b.type)
+    && sameAmount(normalizeTxAmount(a.amount), normalizeTxAmount(b.amount));
+}
+
+function sameBooking(a, b) {
+  if (!a || !b || a.id === b.id) return false;
+  if (a.recurringId && b.recurringId && a.recurringId === b.recurringId) return true;
+  const linked = !!(a.recurringId || b.recurringId || isRepeating(a.recurrence) || isRepeating(b.recurrence));
+  return linked && exactTxMatch(a, b);
+}
+
+function preferStored(a, b) {
+  const aRep = isRepeating(a.recurrence);
+  const bRep = isRepeating(b.recurrence);
+  if (aRep && !bRep) return b;
+  if (!aRep && bRep) return a;
+  return String(a.date || '') >= String(b.date || '') ? a : b;
+}
+
+function collapseMonthDuplicates(list) {
+  const kept = [];
+  for (const tx of list || []) {
+    const idx = kept.findIndex((k) => sameBooking(k, tx));
+    if (idx < 0) kept.push(tx);
+    else kept[idx] = preferStored(kept[idx], tx);
+  }
+  return kept;
+}
+
+function budgetMonthForDate(date, startDay) {
+  const d = String(date || '');
+  const ym = d.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(ym)) return ym;
+  const { start, end } = periodBounds(ym, startDay);
+  if (d >= start && d <= end) return ym;
+  if (d < start) return shiftMonth(ym, -1);
+  return shiftMonth(ym, 1);
+}
+
+function collapseStoredByPeriod(list, startDay) {
+  const groups = new Map();
+  for (const tx of list || []) {
+    const key = budgetMonthForDate(tx.date, startDay);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(tx);
+  }
+  return [...groups.values()].flatMap((group) => collapseMonthDuplicates(group));
+}
+
+function storedInBounds(transactions, start, end) {
+  return (transactions || []).filter((tx) => {
+    const d = String(tx.date || '');
+    return d >= start && d <= end;
+  });
+}
+
+function monthAlreadyBooked(transactions, candidate, month, startDay) {
+  const { start, end } = periodBounds(month, startDay);
+  return storedInBounds(transactions, start, end).some((tx) => sameBooking(tx, candidate));
+}
+
+function collectPeriodOccurrences(state, months, start, end, { allowSyntheticAfter = null } = {}) {
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const txs = scopedState(state).transactions;
+  const stored = collapseStoredByPeriod(storedInBounds(txs, start, end), startDay);
+  const seen = new Set();
+  const rows = [];
+  for (const tx of stored) {
+    const row = decorateOccurrence(tx, tx.date);
+    seen.add(row.occurrenceId);
+    rows.push(row);
+  }
+  for (const tx of txs) {
+    if (!isRepeating(tx.recurrence)) continue;
+    for (const month of months) {
+      if (allowSyntheticAfter && month > allowSyntheticAfter) continue;
+      for (const occ of occurrencesInMonth(tx, month)) {
+        if (occ.occurrenceDate < start || occ.occurrenceDate > end) continue;
+        if (String(occ.occurrenceDate) === String(tx.date)) continue;
+        const row = decorateOccurrence(tx, occ.occurrenceDate);
+        if (seen.has(row.occurrenceId)) continue;
+        const occMonth = budgetMonthForDate(occ.occurrenceDate, startDay);
+        if (monthAlreadyBooked(txs, tx, occMonth, startDay)) continue;
+        const occBounds = periodBounds(occMonth, startDay);
+        if (rows.some((kept) => kept.occurrenceDate >= occBounds.start
+          && kept.occurrenceDate <= occBounds.end
+          && sameBooking(kept, tx))) continue;
+        seen.add(row.occurrenceId);
+        rows.push(row);
+      }
+    }
+  }
+  return sortOccurrences(rows);
+}
+
 export function monthTransactions(state, month = state.month) {
   const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
   const { start, end } = periodBounds(month, startDay);
   const months = startDay === 1 ? [month] : [month, shiftMonth(month, 1)];
-  const seen = new Set();
-  return scopedState(state).transactions
-    .flatMap((tx) => months.flatMap((m) => occurrencesInMonth(tx, m)))
-    .filter((tx) => {
-      if (tx.occurrenceDate < start || tx.occurrenceDate > end) return false;
-      if (seen.has(tx.occurrenceId)) return false;
-      seen.add(tx.occurrenceId);
-      return true;
-    })
-    .sort((a, b) => (a.occurrenceDate < b.occurrenceDate ? 1 : a.occurrenceDate > b.occurrenceDate ? -1 : 0));
+  return collectPeriodOccurrences(state, months, start, end);
 }
 
 export function categoryById(state, id) {
@@ -1026,12 +1148,35 @@ export function totalsFromRows(rows) {
   let income = 0;
   let expense = 0;
   const byCat = {};
+  const normalized = [];
   for (const tx of rows || []) {
-    if (tx.type === 'inkomst') income += tx.amount;
-    else expense += tx.amount;
-    if (tx.type === 'uitgave') byCat[tx.categoryId] = (byCat[tx.categoryId] || 0) + tx.amount;
+    const type = normalizeTxType(tx.type);
+    const amount = normalizeTxAmount(tx.amount);
+    const row = { ...tx, type, amount };
+    normalized.push(row);
+    if (type === 'inkomst') income += amount;
+    else {
+      expense += amount;
+      const key = row.categoryId || '__unknown__';
+      byCat[key] = (byCat[key] || 0) + amount;
+    }
   }
-  return { income, expense, net: income - expense, byCat, rows: rows || [] };
+  income = Math.round(income * 100) / 100;
+  expense = Math.round(expense * 100) / 100;
+  return { income, expense, net: Math.round((income - expense) * 100) / 100, byCat, rows: normalized };
+}
+
+export function unknownExpenseSpend(state, totals) {
+  const known = new Set((state.categories || []).filter((c) => c.kind === 'uitgave').map((c) => c.id));
+  let spent = 0;
+  const rows = [];
+  for (const tx of (totals && totals.rows) || []) {
+    if (normalizeTxType(tx.type) !== 'uitgave') continue;
+    if (tx.categoryId && known.has(tx.categoryId)) continue;
+    spent += normalizeTxAmount(tx.amount);
+    rows.push(tx);
+  }
+  return { spent: Math.round(spent * 100) / 100, rows };
 }
 
 export function monthTotals(state, month = state.month) {
@@ -1060,39 +1205,22 @@ export function periodRange(period = {}) {
   return { type: 'maand', ...bounds, year, quarter, month, label: month };
 }
 
+export function storedTransactions(state) {
+  return sortOccurrences(scopedState(state).transactions.map((tx) => decorateOccurrence(tx, tx.date)));
+}
+
 export function periodTransactions(state, period = {}) {
   const range = periodRange({ ...period, startDay: Number(state.settings && state.settings.monthStartDay) || 1, month: period.month || state.month });
   if (range.type === 'maand') return monthTransactions(state, range.month);
+  if (range.type === 'alles') return storedTransactions(state);
   const months = [];
-  const txs = scopedState(state).transactions;
-  if (range.type === 'alles') {
-    const years = new Set([range.year, new Date().getFullYear()]);
-    for (const tx of txs) {
-      const y = Number(String(tx.date || '').slice(0, 4));
-      if (y) { years.add(y); years.add(y + 1); }
-    }
-    const list = [...years].filter((y) => y >= 2000 && y <= 2100).sort();
-    const from = list[0] || range.year;
-    const to = list[list.length - 1] || range.year;
-    for (let y = from; y <= to; y++) {
-      for (let m = 1; m <= 12; m++) months.push(y + '-' + String(m).padStart(2, '0'));
-    }
-  } else if (range.type === 'jaar') {
+  if (range.type === 'jaar') {
     for (let m = 1; m <= 12; m++) months.push(range.year + '-' + String(m).padStart(2, '0'));
   } else {
     const startMonth = (range.quarter - 1) * 3 + 1;
     for (let i = 0; i < 3; i++) months.push(range.year + '-' + String(startMonth + i).padStart(2, '0'));
   }
-  const seen = new Set();
-  return txs
-    .flatMap((tx) => months.flatMap((m) => occurrencesInMonth(tx, m)))
-    .filter((tx) => {
-      if (tx.occurrenceDate < range.start || tx.occurrenceDate > range.end) return false;
-      if (seen.has(tx.occurrenceId)) return false;
-      seen.add(tx.occurrenceId);
-      return true;
-    })
-    .sort((a, b) => (a.occurrenceDate < b.occurrenceDate ? 1 : a.occurrenceDate > b.occurrenceDate ? -1 : 0));
+  return collectPeriodOccurrences(state, months, range.start, range.end, { allowSyntheticAfter: monthKey(new Date()) });
 }
 
 export function periodTotals(state, period = {}) {
@@ -1121,6 +1249,7 @@ export function budgetSummary(state, month = state.month) {
       if (limit > 0 && spent > limit) overCount += 1;
     }
   }
+  const unknown = unknownExpenseSpend(state, totals);
   const remaining = limitTotal - spentLimited;
   const usedPct = limitTotal > 0 ? Math.round((spentLimited / limitTotal) * 100) : 0;
   return {
@@ -1134,6 +1263,8 @@ export function budgetSummary(state, month = state.month) {
     overCount,
     remaining,
     usedPct,
+    unknownSpent: unknown.spent,
+    unknownRows: unknown.rows,
     over: limitTotal > 0 && spentLimited > limitTotal,
     allUnlimited: limitedCount === 0 && unlimitedCount > 0
   };
@@ -1449,7 +1580,7 @@ export function importTxCSV(state, text) {
     const amount = Number(String(row[amountIdx] || '').replace(',', '.')) || 0;
     if (!description || !date || !(amount > 0)) continue;
     const catName = String(catIdx >= 0 ? row[catIdx] : 'Overig').trim() || 'Overig';
-    const type = String(typeIdx >= 0 ? row[typeIdx] : 'uitgave').trim() === 'inkomst' ? 'inkomst' : 'uitgave';
+    const type = normalizeTxType(typeIdx >= 0 ? row[typeIdx] : 'uitgave');
     let cat = state.categories.find((c) => c.kind === type && c.name === catName)
       || state.categories.find((c) => c.name === catName);
     if (!cat) {
