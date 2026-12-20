@@ -5,7 +5,7 @@ import {
   importBudgetCSV, importGoalsCSV, importTxCSV, monthForecast, monthTotals, monthlyEquivalent, netWorth, normalize, occurrencesInMonth,
   normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
   storedTransactions, storedOutsidePeriod, categoryReservedMonthly, similarRecurring,
-  emptyState, rebuildCategories, removeCategory, removeTransaction, saveRecurring, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
+  emptyState, rebuildCategories, removeCategory, removeTransaction, saveRecurring, saveTransaction, seedState, setCategoryLimit, syncBudgetRows, unhideCategory,
   syncRepeatingTransactions, freeToSpend, monthCalendarEvents, upcomingAnnualRenewals,
   yearTrend, applyIncomeSplit, previewIncomeSplit, suggestedSplitAmount, remainingWeeksInMonth
 } from '../src/store.js';
@@ -654,6 +654,66 @@ checks.push(
   ['used Wonen does not restore other deleted defaults', !expenseCatNames(usedCats).includes('Vervoer') && !expenseCatNames(usedPulled.categories).includes('Vervoer')],
   ['empty cloud still falls back to default expense budgets', expenseCatNames(fallbackCats).includes('Wonen') && expenseCatNames(fallbackCats).includes('Vervoer') && expenseCatNames(fallbackCats).includes('Overig')],
   ['income defaults stay available after budget pull', incomeCatNames(unusedPulled.categories).includes('Salaris') && incomeCatNames(incomeOnlyPull).includes('Freelance') && incomeCatNames(incomeOnlyPull).includes('Salaris')]
+);
+
+const hiddenSeed = seedState();
+hiddenSeed.demo = false;
+const hiddenFreelance = hiddenSeed.categories.find((c) => c.name === 'Freelance' && c.kind === 'inkomst');
+const hiddenWonen = hiddenSeed.categories.find((c) => c.name === 'Wonen' && c.kind === 'uitgave');
+const hiddenFreelanceUsed = hiddenSeed.transactions.some((t) => t.category === 'Freelance');
+const hiddenWonenUsed = hiddenSeed.transactions.some((t) => t.category === 'Wonen');
+removeCategory(hiddenSeed, hiddenFreelance.id);
+removeCategory(hiddenSeed, hiddenWonen.id);
+const hiddenAfterDelete = hiddenSeed.settings.hiddenCategories || [];
+const hiddenHasFreelance = hiddenAfterDelete.some((c) => c.name === 'Freelance' && c.kind === 'inkomst');
+const hiddenHasWonen = hiddenAfterDelete.some((c) => c.name === 'Wonen' && c.kind === 'uitgave');
+const hiddenCatsAfterDelete = hiddenSeed.categories.map((c) => ({ name: c.name, kind: c.kind }));
+const hiddenBudgetsAfterDelete = hiddenSeed.budgets.map((b) => b.category);
+removeCategory(hiddenSeed, hiddenSeed.categories.find((c) => c.name === 'Salaris' && c.kind === 'inkomst').id);
+hiddenSeed.settings.hiddenCategories.push({ name: 'freelance', kind: 'inkomst' });
+const hiddenNormalized = normalize(JSON.parse(JSON.stringify(hiddenSeed)));
+const hiddenFreelanceCount = (hiddenNormalized.settings.hiddenCategories || []).filter((c) => String(c.name).toLowerCase() === 'freelance' && c.kind === 'inkomst').length;
+const hiddenRebuilt = rebuildCategories(
+  hiddenSeed.transactions,
+  hiddenSeed.recurring,
+  hiddenSeed.budgets,
+  hiddenSeed.settings.hiddenCategories
+);
+const hiddenPullBudgets = [
+  ...hiddenSeed.budgets,
+  { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', category: 'Wonen', scope: 'prive', monthly_limit: 1250, monthlyLimit: 1250 }
+];
+const hiddenPullCats = rebuildCategories(
+  hiddenSeed.transactions,
+  hiddenSeed.recurring,
+  hiddenPullBudgets,
+  hiddenSeed.settings.hiddenCategories
+);
+const hiddenPulled = normalize({
+  demo: false,
+  categories: hiddenPullCats,
+  budgets: hiddenPullBudgets,
+  transactions: hiddenSeed.transactions,
+  recurring: hiddenSeed.recurring,
+  accounts: hiddenSeed.accounts,
+  settings: { hiddenCategories: hiddenSeed.settings.hiddenCategories },
+  goals: [],
+  notes: []
+});
+unhideCategory(hiddenSeed, 'freelance', 'inkomst');
+hiddenSeed.categories.push({
+  id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  name: 'Freelance', kind: 'inkomst', budget: 0, monthlyLimit: 0, scope: 'prive'
+});
+const hiddenAfterReadd = hiddenSeed.settings.hiddenCategories || [];
+
+checks.push(
+  ['deleting Freelance records hiddenCategories', hiddenFreelanceUsed && hiddenHasFreelance && !incomeCatNames(hiddenCatsAfterDelete).includes('Freelance')],
+  ['deleting used Wonen records hiddenCategories and drops its budget', hiddenWonenUsed && hiddenHasWonen && !expenseCatNames(hiddenCatsAfterDelete).includes('Wonen') && !hiddenBudgetsAfterDelete.includes('Wonen') && !expenseCatNames(hiddenNormalized.categories).includes('Wonen') && !budgetCatNames(hiddenNormalized.budgets).includes('Wonen')],
+  ['hiddenCategories normalize deduplicates name and kind case-insensitively', hiddenFreelanceCount === 1],
+  ['rebuildCategories does not restore hidden Freelance or Wonen', !incomeCatNames(hiddenRebuilt).includes('Freelance') && !expenseCatNames(hiddenRebuilt).includes('Wonen') && incomeCatNames(hiddenRebuilt).includes('THP')],
+  ['cloud pull keeps hidden categories gone even if leftover budgets or transactions mention them', !incomeCatNames(hiddenPulled.categories).includes('Freelance') && !expenseCatNames(hiddenPulled.categories).includes('Wonen') && !budgetCatNames(hiddenPulled.budgets).includes('Wonen')],
+  ['re-adding Freelance clears it from hiddenCategories', !hiddenAfterReadd.some((c) => String(c.name).toLowerCase() === 'freelance' && c.kind === 'inkomst') && hiddenAfterReadd.some((c) => c.name === 'Wonen' && c.kind === 'uitgave')]
 );
 
 let failed = 0;

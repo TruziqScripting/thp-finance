@@ -10,7 +10,8 @@ import {
   periodTransactions, previewIncomeSplit, recurLabel, recurringBookedInMonth, recurringBudgetImpact, recurringTotals, removeTransaction,
   similarRecurring, storedOutsidePeriod, storedTransactions, suggestedSplitAmount, totalsFromRows, upcomingAnnualRenewals, yearTrend,
   saveRecurring, saveState, saveTransaction,
-  scopedState, seedState, setCategoryLimit, removeCategory, removeRecurring, syncBudgetRows, syncRepeatingTransactions
+  scopedState, seedState, setCategoryLimit, removeCategory, removeRecurring, syncBudgetRows, syncRepeatingTransactions,
+  unhideCategory
 } from './store.js';
 import {
   getSyncState, initSync, markPendingUpload, onSync, pullState, pushState, schedulePush,
@@ -35,8 +36,22 @@ const ICONS = {
   note: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4h8l4 4v12H7z"/><path d="M15 4v4h4M9 12h6M9 16h4"/></svg>',
   plus: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>',
   chevL: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 5 8 12l7 7"/></svg>',
-  chevR: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 5 7 7-7 7"/></svg>'
+  chevR: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 5 7 7-7 7"/></svg>',
+  trash: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M7 7l1 13h8l1-13"/><path d="M10 11v6M14 11v6"/></svg>'
 };
+
+function delSmBtn(id) {
+  return `<button class="btn btn-del-sm" type="button" data-del-cat="${esc(id)}">${ICONS.trash}<span>Verwijder</span></button>`;
+}
+
+function delBlockBtn(attr, id) {
+  return `<button class="btn btn-del btn-block" type="button" ${attr}="${esc(id)}">${ICONS.trash}<span>Verwijderen</span></button>`;
+}
+
+function settingsCategoryRows() {
+  return state.categories.map((c) => `<div class="li"><span class="li-tx"><b>${esc(c.name)}</b><small>${c.kind === 'inkomst' ? 'Inkomst' : 'Uitgave'}${c.kind === 'uitgave' ? ' · ' + (hasMonthlyLimit(c) ? esc(euro(categoryMonthlyLimit(c))) : 'Geen limiet') : ''}</small></span>
+      ${delSmBtn(c.id)}</div>`).join('');
+}
 
 let state = loadState();
 setDisplayCurrency(state.settings.currency || 'EUR');
@@ -873,7 +888,7 @@ function txForm(tx) {
       ${field('Notitie (optioneel)', `<textarea name="note" placeholder="Extra toelichting">${esc(tx?.note || '')}</textarea>`)}
       <p class="err" id="txErr"></p>
       <button class="btn btn-primary btn-block" type="submit">${tx ? 'Opslaan' : 'Toevoegen'}</button>
-      ${tx ? '<button class="btn btn-outline btn-block" type="button" data-del-tx="' + esc(tx.id) + '">Verwijderen</button>' : ''}
+      ${tx ? delBlockBtn('data-del-tx', tx.id) : ''}
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
     </form>`;
 }
@@ -936,7 +951,7 @@ function goalForm(g) {
       ${field('Toelichting', `<textarea name="note">${esc(g?.note || '')}</textarea>`)}
       <p class="err" id="goalErr"></p>
       <button class="btn btn-primary btn-block" type="submit">${g ? 'Opslaan' : 'Toevoegen'}</button>
-      ${g ? '<button class="btn btn-outline btn-block" type="button" data-del-goal="' + esc(g.id) + '">Verwijderen</button>' : ''}
+      ${g ? delBlockBtn('data-del-goal', g.id) : ''}
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
     </form>`;
 }
@@ -982,7 +997,7 @@ function noteForm(n) {
       <p class="err" id="noteErr"></p>
       <button class="btn btn-primary btn-block" type="submit">${n ? 'Opslaan' : 'Toevoegen'}</button>
       ${n ? `<button class="btn btn-outline btn-block" type="button" data-pin-note="${esc(n.id)}">${n.pinned ? 'Losmaken' : 'Vastzetten'}</button>
-      <button class="btn btn-ghost btn-block" type="button" data-del-note="${esc(n.id)}">Verwijderen</button>` : ''}
+      ${delBlockBtn('data-del-note', n.id)}` : ''}
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
     </form>`;
 }
@@ -1022,7 +1037,7 @@ function recForm(r) {
       ${field('Notitie', `<textarea name="note">${esc(r?.note || '')}</textarea>`)}
       <p class="err" id="recErr"></p>
       <button class="btn btn-primary btn-block" type="submit">${r ? 'Opslaan' : 'Toevoegen'}</button>
-      ${r ? '<button class="btn btn-outline btn-block" type="button" data-del-rec="' + esc(r.id) + '">Verwijderen</button>' : ''}
+      ${r ? delBlockBtn('data-del-rec', r.id) : ''}
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
     </form>`;
 }
@@ -1070,7 +1085,7 @@ function accForm(a) {
       ${field('Notitie', `<textarea name="notes">${esc(a?.notes || '')}</textarea>`)}
       <p class="err" id="accErr"></p>
       <button class="btn btn-primary btn-block" type="submit">${a ? 'Opslaan' : 'Toevoegen'}</button>
-      ${a ? '<button class="btn btn-outline btn-block" type="button" data-del-acc="' + esc(a.id) + '">Verwijderen</button>' : ''}
+      ${a ? delBlockBtn('data-del-acc', a.id) : ''}
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
     </form>`;
 }
@@ -1160,8 +1175,7 @@ function openSettings() {
       <button class="btn btn-outline btn-block" type="submit">Instellingen opslaan</button>
     </form>
     <p class="sec">Categorieën</p>
-    <div class="list">${state.categories.map((c) => `<div class="li"><span class="li-tx"><b>${esc(c.name)}</b><small>${c.kind === 'inkomst' ? 'Inkomst' : 'Uitgave'}${c.kind === 'uitgave' ? ' · ' + (hasMonthlyLimit(c) ? esc(euro(categoryMonthlyLimit(c))) : 'Geen limiet') : ''}</small></span>
-      <button class="btn btn-ghost btn-sm" type="button" data-del-cat="${esc(c.id)}">Verwijder</button></div>`).join('')}</div>
+    <div class="list" id="settingsCatList">${settingsCategoryRows()}</div>
     <button class="btn btn-outline btn-block" type="button" data-act="new-cat">Categorie toevoegen</button>
     <div class="set-row"><span><b>Voorbeelddata</b><small>${state.demo ? 'Voorbeelddata is geladen' : 'De app is leeg of zelf gevuld'}</small></span></div>
     <button class="btn btn-outline btn-block" type="button" data-act="load-demo">Laad voorbeelddata</button>
@@ -1250,7 +1264,7 @@ function openBudget(cat) {
       ${limitFields(categoryMonthlyLimit(cat))}
       <p class="err" id="budErr"></p>
       <button class="btn btn-primary btn-block" type="submit">Opslaan</button>
-      <button class="btn btn-outline btn-block" type="button" data-del-cat="${esc(cat.id)}">Verwijderen</button>
+      ${delBlockBtn('data-del-cat', cat.id)}
       <button class="btn btn-ghost btn-block" type="button" data-close-sheet>Annuleren</button>
     </form>`);
   bindLimitToggle(wrap);
@@ -1297,8 +1311,10 @@ function openCategory(kind = 'uitgave') {
     const limit = expense ? readLimitFromForm(wrap) : 0;
     if (!name) { wrap.querySelector('#catErr').textContent = 'Vul een naam in.'; return; }
     if (expense && limit != null && !(limit >= 0)) { wrap.querySelector('#catErr').textContent = 'Vul een geldig bedrag in, of kies zonder maandlimiet.'; return; }
+    const kind = expense ? 'uitgave' : 'inkomst';
+    unhideCategory(state, name, kind);
     state.categories.push({
-      id: uid(), name, kind: expense ? 'uitgave' : 'inkomst',
+      id: uid(), name, kind,
       budget: expense ? limit : 0, monthlyLimit: expense ? limit : 0,
       scope: 'prive'
     });
@@ -1747,7 +1763,14 @@ document.body.addEventListener('click', async (e) => {
     const c = categoryById(state, t.dataset.delCat);
     if (await ui.confirm({ title: 'Categorie verwijderen?', message: c.name + ' verdwijnt. Bestaande transacties blijven staan.', confirm: 'Verwijderen', danger: true })) {
       removeCategory(state, c.id);
-      persist(); if (t.closest('.sheet form')) closeSheet(); render(); toast('Categorie verwijderd');
+      persist();
+      if (t.closest('.sheet form')) closeSheet();
+      else {
+        const list = t.closest('.sheet') && t.closest('.sheet').querySelector('#settingsCatList');
+        if (list) list.innerHTML = settingsCategoryRows();
+        else t.closest('.li')?.remove();
+      }
+      render(); toast('Categorie verwijderd');
     }
     return;
   }
