@@ -6,7 +6,8 @@ import {
   normalizeTxAmount, normalizeTxType, parseMonthlyLimit, periodTotals, periodTransactions, recurringBookedInMonth, recurringBudgetImpact,
   storedTransactions, storedOutsidePeriod, categoryReservedMonthly, similarRecurring,
   removeTransaction, saveTransaction, seedState, setCategoryLimit, syncBudgetRows,
-  syncRepeatingTransactions
+  syncRepeatingTransactions, freeToSpend, monthCalendarEvents, upcomingAnnualRenewals,
+  yearTrend, applyIncomeSplit, previewIncomeSplit, suggestedSplitAmount, remainingWeeksInMonth
 } from '../src/store.js';
 
 const state = seedState();
@@ -381,6 +382,56 @@ checks.push(
   ['wonen reserved monthly equals rent', reservedWonen === 1150],
   ['abonnementen reserved monthly sums seed posts', Math.abs(reservedAbbo - (12.99 + 2.99 + 17.99)) < 0.001],
   ['similar recurring finds comparable spotify post', similarHits.some((r) => r.name === 'Spotify Family')]
+);
+
+const featureToday = new Date('2026-12-20');
+const featureSeed = seedState();
+const spend = freeToSpend(featureSeed, '2026-12', featureToday);
+const spendForecast = monthForecast(featureSeed, '2026-12', featureToday);
+const calDec = monthCalendarEvents(featureSeed, '2026-12');
+const renewals = upcomingAnnualRenewals(featureSeed, featureToday);
+const trend2026 = yearTrend(featureSeed, 2026, featureToday);
+const trendDec = trend2026.months.find((m) => m.month === '2026-12');
+const decTotals = monthTotals(featureSeed, '2026-12');
+const trendJan2027 = yearTrend(featureSeed, 2027, featureToday).months[0];
+const splitSeed = seedState();
+const splitGoal = splitSeed.goals.find((g) => g.title === 'Noodbuffer');
+const splitPay = splitSeed.accounts.find((a) => a.type === 'betaal');
+const splitSav = splitSeed.accounts.find((a) => a.type === 'spaar');
+const splitExpenseBefore = monthTotals(splitSeed, '2026-12').expense;
+const splitGoalBefore = splitGoal.current;
+const splitPayBefore = splitPay.balance;
+const splitSavBefore = splitSav.balance;
+const splitPreview = previewIncomeSplit(2000, [
+  { id: splitGoal.id, kind: 'goal', mode: 'pct', value: 10 },
+  { id: splitSav.id, kind: 'savings', mode: 'eur', value: 250 }
+]);
+const splitApplied = applyIncomeSplit(splitSeed, {
+  amount: 2000,
+  pots: [
+    { id: splitGoal.id, kind: 'goal', mode: 'pct', value: 10 },
+    { id: splitSav.id, kind: 'savings', mode: 'eur', value: 250 }
+  ]
+});
+const splitRound = normalize(JSON.parse(JSON.stringify(splitSeed)));
+
+checks.push(
+  ['free to spend uses actual plus upcoming income and expenses', spend.income === spendForecast.totals.income + spendForecast.upIn && spend.expenses === Math.round((spendForecast.totals.expense + spendForecast.upOut) * 100) / 100],
+  ['free to spend remaining weeks at least 1', spend.remainingWeeks >= 1 && remainingWeeksInMonth('2026-12', featureToday) === 2],
+  ['free to spend weekly is free divided by remaining weeks', Math.abs(spend.weekly - Math.round((spend.free / spend.remainingWeeks) * 100) / 100) < 0.001],
+  ['free to spend weekly average uses month weeks', Math.abs(spend.weeklyAverage - Math.round((spend.free / spend.monthWeeks) * 100) / 100) < 0.001],
+  ['calendar december has booked rent and planned insurance', calDec.events.some((e) => e.name === 'Huur appartement' && e.status === 'geboekt' && e.date === '2026-12-01') && calDec.events.some((e) => e.name === 'Zorgverzekering' && e.status === 'gepland' && e.date === '2026-12-28')],
+  ['calendar groups events by date', calDec.byDate['2026-12-01'] && calDec.byDate['2026-12-01'].length >= 2],
+  ['annual renewals include yearly and quarterly posts', renewals.some((r) => r.name === 'Domein + hosting THP' && r.frequency === 'jaarlijks') && renewals.some((r) => r.name === 'Aansprakelijkheidsverzekering' && r.frequency === 'quarterly')],
+  ['year trend december matches month totals', trendDec && trendDec.income === decTotals.income && trendDec.expense === decTotals.expense && trendDec.net === decTotals.net],
+  ['year trend totals match month sums', Math.abs(trend2026.totalIn - trend2026.months.reduce((s, m) => s + m.income, 0)) < 0.001 && Math.abs(trend2026.net - (trend2026.totalIn - trend2026.totalOut)) < 0.001],
+  ['year trend skips synthetic future january', trendJan2027.income === 0 && trendJan2027.expense === 0 && trendJan2027.rows === 0],
+  ['year trend exposes average save rate and monthly average', Number.isFinite(trend2026.avgSaveRate) && Number.isFinite(trend2026.avgPerMonth)],
+  ['split preview converts percent and euro pots', splitPreview.allocated === 450 && splitPreview.remaining === 1550 && splitPreview.pots[0].euro === 200],
+  ['split apply credits goal without expense inflation', !!splitApplied && splitGoal.current === splitGoalBefore + 200 && monthTotals(splitSeed, '2026-12').expense === splitExpenseBefore],
+  ['split apply transfers checking to savings', splitPay.balance === Math.round((splitPayBefore - 450) * 100) / 100 && splitSav.balance === Math.round((splitSavBefore + 250) * 100) / 100],
+  ['split preset survives local normalize', splitRound.settings.splitPreset && splitRound.settings.splitPreset.amount === 2000 && splitRound.settings.splitPreset.pots.length === 2],
+  ['suggested split amount uses month income', suggestedSplitAmount(featureSeed, '2026-12') === decTotals.income]
 );
 
 let failed = 0;

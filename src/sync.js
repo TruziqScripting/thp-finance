@@ -362,7 +362,8 @@ export async function pullState(localState) {
         syncAccountBalances: localState && localState.settings ? localState.settings.syncAccountBalances !== false : true,
         monthStartDay: localState && localState.settings ? localState.settings.monthStartDay || 1 : 1,
         theme: settings.data ? settings.data.theme : 'system',
-        currency: settings.data ? settings.data.currency : 'EUR'
+        currency: settings.data ? settings.data.currency : 'EUR',
+        splitPreset: localState && localState.settings ? localState.settings.splitPreset || null : null
       },
       categories,
       budgets,

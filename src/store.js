@@ -139,8 +139,23 @@ export function defaultAccounts() {
 export function defaultSettings() {
   return {
     taxReservePct: 35, defaultVatRate: 21, amountsIncludeBtw: true, theme: 'system', currency: 'EUR',
-    syncAccountBalances: true, monthStartDay: 1
+    syncAccountBalances: true, monthStartDay: 1, splitPreset: null
   };
+}
+
+function roundMoney(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function normalizeSplitPreset(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const pots = Array.isArray(raw.pots) ? raw.pots.map((p) => ({
+    id: String(p && p.id || ''),
+    kind: p && p.kind === 'savings' ? 'savings' : 'goal',
+    mode: p && p.mode === 'eur' ? 'eur' : 'pct',
+    value: roundMoney(p && p.value)
+  })).filter((p) => p.id) : [];
+  return { amount: roundMoney(raw.amount), pots };
 }
 
 function findCat(categories, name, kind) {
@@ -424,6 +439,7 @@ export function normalize(data) {
   next.settings.monthStartDay = Math.min(28, Math.max(1, Number(next.settings.monthStartDay) || 1));
   next.settings.currency = next.settings.currency || 'EUR';
   next.settings.amountsIncludeBtw = next.settings.amountsIncludeBtw !== false;
+  next.settings.splitPreset = normalizeSplitPreset(next.settings.splitPreset);
   next.month = next.month || monthKey();
   next.scope = ['alles', 'prive', 'zakelijk'].includes(next.scope) ? next.scope : 'alles';
   next.demo = !!next.demo;
@@ -1205,6 +1221,32 @@ function addFreq(dateStr, frequency) {
   return addMonthsSafe(dateStr, 1);
 }
 
+function prevFreq(dateStr, frequency) {
+  const freq = normalizeRecurrence(frequency, 'maandelijks');
+  if (freq === 'wekelijks') {
+    const d = parseISO(dateStr);
+    d.setDate(d.getDate() - 7);
+    return isoDate(d);
+  }
+  if (freq === 'jaarlijks') return addMonthsSafe(dateStr, -12);
+  if (freq === 'quarterly') return addMonthsSafe(dateStr, -3);
+  return addMonthsSafe(dateStr, -1);
+}
+
+function recurringDatesInRange(rec, start, end) {
+  if (!rec || !rec.nextDate || !start || !end) return [];
+  let d = rec.nextDate;
+  let guard = 0;
+  while (d > end && guard++ < 80) d = prevFreq(d, rec.frequency);
+  while (d < start && guard++ < 120) d = addFreq(d, rec.frequency);
+  const dates = [];
+  while (d <= end && guard++ < 160) {
+    if (d >= start) dates.push(d);
+    d = addFreq(d, rec.frequency);
+  }
+  return dates;
+}
+
 export function advanceRecurring(item) {
   item.nextDate = addFreq(item.nextDate, item.frequency);
   return item;
@@ -1253,6 +1295,265 @@ export function monthForecast(state, month = state.month, today = new Date()) {
   const expectedNet = totals.net + upIn - upOut;
   const conservativeNet = expectedNet - remainingBudget;
   return { totals, upcoming, upIn, upOut, remainingBudget, unlimitedSpent, expectedNet, conservativeNet };
+}
+
+export function remainingDaysInMonth(month, today = new Date()) {
+  const { start, end } = periodBounds(month, 1);
+  const todayIso = isoDate(today);
+  const last = Number(String(end).slice(8, 10)) || 1;
+  if (todayIso < start) return last;
+  if (todayIso > end) return 0;
+  return last - Number(todayIso.slice(8, 10)) + 1;
+}
+
+export function remainingWeeksInMonth(month, today = new Date()) {
+  const days = remainingDaysInMonth(month, today);
+  const span = days > 0 ? days : 1;
+  return Math.max(1, Math.ceil(span / 7));
+}
+
+export function weeksInMonth(month) {
+  const [y, m] = String(month || monthKey()).split('-').map(Number);
+  const days = daysInMonth(y, (m || 1) - 1);
+  return Math.max(1, days / 7);
+}
+
+export function goalDepositsInMonth(state, month = state.month) {
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const { start, end } = periodBounds(month, startDay);
+  const rows = (state.transactions || []).filter((tx) => {
+    const d = String(tx.date || '');
+    return d >= start && d <= end
+      && normalizeTxType(tx.type) === 'uitgave'
+      && /^Storting\s·\s/i.test(String(tx.description || ''));
+  });
+  const total = roundMoney(rows.reduce((s, tx) => s + normalizeTxAmount(tx.amount), 0));
+  return { total, rows };
+}
+
+export function freeToSpend(state, month = state.month, today = new Date()) {
+  const forecast = monthForecast(state, month, today);
+  const incomeActual = forecast.totals.income;
+  const expenseActual = forecast.totals.expense;
+  const incomeUpcoming = roundMoney(forecast.upIn);
+  const expenseUpcoming = roundMoney(forecast.upOut);
+  const income = roundMoney(incomeActual + incomeUpcoming);
+  const expenses = roundMoney(expenseActual + expenseUpcoming);
+  const deposits = goalDepositsInMonth(state, month);
+  const reservedInExpenses = deposits.total;
+  const reservedExtra = 0;
+  const reserved = roundMoney(reservedInExpenses + reservedExtra);
+  const free = roundMoney(income - expenses - reservedExtra);
+  const remainingWeeks = remainingWeeksInMonth(month, today);
+  const monthWeeks = weeksInMonth(month);
+  const weekly = roundMoney(free / remainingWeeks);
+  const weeklyAverage = roundMoney(free / monthWeeks);
+  return {
+    month,
+    income,
+    incomeActual,
+    incomeUpcoming,
+    expenses,
+    expenseActual,
+    expenseUpcoming,
+    reserved,
+    reservedInExpenses,
+    reservedExtra,
+    free,
+    remainingWeeks,
+    monthWeeks,
+    weekly,
+    weeklyAverage,
+    remainingDays: remainingDaysInMonth(month, today)
+  };
+}
+
+function calendarEventFromRecurring(rec, date, bookedTx) {
+  return {
+    id: (rec && rec.id ? rec.id : (bookedTx && bookedTx.id) || '') + '@' + date,
+    date,
+    name: (rec && rec.name) || (bookedTx && bookedTx.description) || 'Post',
+    amount: normalizeTxAmount((rec && rec.amount) != null ? rec.amount : bookedTx && bookedTx.amount),
+    type: normalizeTxType((rec && rec.type) || (bookedTx && bookedTx.type)),
+    category: (rec && rec.category) || (bookedTx && bookedTx.category) || 'Overig',
+    categoryId: (rec && rec.categoryId) || (bookedTx && bookedTx.categoryId) || null,
+    frequency: normalizeRecurrence((rec && rec.frequency) || (bookedTx && bookedTx.recurrence) || 'maandelijks', 'maandelijks'),
+    status: bookedTx ? 'geboekt' : 'gepland',
+    recurringId: rec ? rec.id : (bookedTx && bookedTx.recurringId) || null,
+    txId: bookedTx ? bookedTx.id : null,
+    note: (rec && rec.note) || (bookedTx && bookedTx.note) || ''
+  };
+}
+
+export function monthCalendarEvents(state, month = state.month) {
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const { start, end } = periodBounds(month, startDay);
+  const events = [];
+  const seen = new Set();
+  for (const rec of scopedState(state).recurring) {
+    const bookedTx = bookedRecurringTransaction(state, rec, month);
+    const booked = !!bookedTx || recurringBookedInMonth(state, rec, month);
+    if (rec.active === false && !booked) continue;
+    let dates = recurringDatesInRange(rec, start, end);
+    if (bookedTx && bookedTx.date >= start && bookedTx.date <= end && !dates.includes(bookedTx.date)) {
+      dates = dates.concat(bookedTx.date).sort();
+    }
+    if (!dates.length && bookedTx && bookedTx.date >= start && bookedTx.date <= end) dates = [bookedTx.date];
+    for (const date of dates) {
+      const tx = bookedTx && (dates.length === 1 || bookedTx.date === date) ? bookedTx : (booked && dates.length === 1 ? bookedTx : null);
+      const event = calendarEventFromRecurring(rec, date, tx || (booked && date === (bookedTx && bookedTx.date) ? bookedTx : null));
+      if (booked && !event.txId && bookedTx) {
+        event.status = date === bookedTx.date || dates.length === 1 ? 'geboekt' : event.status;
+        if (event.status === 'geboekt') event.txId = bookedTx.id;
+      }
+      if (seen.has(event.id)) continue;
+      seen.add(event.id);
+      events.push(event);
+    }
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  const byDate = {};
+  for (const event of events) {
+    if (!byDate[event.date]) byDate[event.date] = [];
+    byDate[event.date].push(event);
+  }
+  return { month, start, end, events, byDate, days: Object.keys(byDate).sort() };
+}
+
+export function upcomingAnnualRenewals(state, today = new Date(), monthsAhead = 12) {
+  const todayIso = isoDate(today);
+  const horizonDate = parseISO(todayIso);
+  horizonDate.setMonth(horizonDate.getMonth() + Math.max(1, Number(monthsAhead) || 12));
+  const horizon = isoDate(horizonDate);
+  const out = [];
+  for (const rec of scopedState(state).recurring) {
+    if (rec.active === false) continue;
+    const freq = normalizeRecurrence(rec.frequency, 'maandelijks');
+    if (freq !== 'jaarlijks' && freq !== 'quarterly') continue;
+    let d = rec.nextDate;
+    let guard = 0;
+    while (d && d < todayIso && guard++ < 40) d = addFreq(d, freq);
+    while (d && d <= horizon && guard++ < 60) {
+      out.push({
+        id: rec.id + '@' + d,
+        recurringId: rec.id,
+        name: rec.name,
+        amount: normalizeTxAmount(rec.amount),
+        type: normalizeTxType(rec.type),
+        category: rec.category || 'Overig',
+        frequency: freq,
+        date: d,
+        note: rec.note || ''
+      });
+      d = addFreq(d, freq);
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+}
+
+function storedMonthTotals(state, month) {
+  const startDay = Number(state.settings && state.settings.monthStartDay) || 1;
+  const { start, end } = periodBounds(month, startDay);
+  return totalsFromRows(storedInBounds(scopedState(state).transactions, start, end).map((tx) => decorateOccurrence(tx, tx.date)));
+}
+
+export function yearTrend(state, year, today = new Date()) {
+  const y = Number(year) || Number(String(state.month || monthKey()).slice(0, 4));
+  const current = monthKey(today);
+  const months = [];
+  let totalIn = 0;
+  let totalOut = 0;
+  for (let m = 1; m <= 12; m++) {
+    const key = y + '-' + String(m).padStart(2, '0');
+    const totals = key > current ? storedMonthTotals(state, key) : monthTotals(state, key);
+    const income = totals.income;
+    const expense = totals.expense;
+    const net = totals.net;
+    totalIn += income;
+    totalOut += expense;
+    months.push({
+      month: key,
+      label: ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'][m - 1],
+      income,
+      expense,
+      net,
+      saveRate: income ? Math.round((net / income) * 100) : 0,
+      rows: totals.rows.length
+    });
+  }
+  totalIn = roundMoney(totalIn);
+  totalOut = roundMoney(totalOut);
+  const net = roundMoney(totalIn - totalOut);
+  const active = months.filter((row) => row.rows > 0 || row.income || row.expense);
+  const avgSaveRate = totalIn ? Math.round((net / totalIn) * 100) : 0;
+  const avgPerMonth = roundMoney(net / (active.length || 12));
+  return {
+    year: y,
+    months,
+    totalIn,
+    totalOut,
+    net,
+    avgSaveRate,
+    avgPerMonth,
+    activeMonths: active.length
+  };
+}
+
+export function suggestedSplitAmount(state, month = state.month) {
+  const totals = monthTotals(state, month);
+  if (totals.income > 0) return roundMoney(totals.income);
+  const lastIncome = storedTransactions(state).find((tx) => normalizeTxType(tx.type) === 'inkomst');
+  if (lastIncome && lastIncome.amount > 0) return roundMoney(lastIncome.amount);
+  const preset = state.settings && state.settings.splitPreset;
+  if (preset && preset.amount > 0) return roundMoney(preset.amount);
+  return 2500;
+}
+
+export function splitPotAmount(total, pot) {
+  const amount = roundMoney(total);
+  const value = roundMoney(pot && pot.value);
+  if (pot && pot.mode === 'eur') return Math.max(0, value);
+  return roundMoney(Math.max(0, amount) * Math.max(0, value) / 100);
+}
+
+export function previewIncomeSplit(amount, pots) {
+  const total = roundMoney(amount);
+  const rows = (pots || []).map((pot) => ({
+    ...pot,
+    euro: splitPotAmount(total, pot)
+  }));
+  const allocated = roundMoney(rows.reduce((s, row) => s + row.euro, 0));
+  return { amount: total, pots: rows, allocated, remaining: roundMoney(total - allocated) };
+}
+
+export function applyIncomeSplit(state, payload = {}) {
+  const preview = previewIncomeSplit(payload.amount, payload.pots);
+  if (!(preview.amount > 0) || !(preview.allocated > 0) || preview.remaining < -0.001) return null;
+  const pay = state.accounts.find((a) => a.type === 'betaal') || state.accounts[0] || null;
+  const results = [];
+  for (const pot of preview.pots) {
+    if (!(pot.euro > 0)) continue;
+    if (pot.kind === 'savings') {
+      const sav = state.accounts.find((a) => a.id === pot.id && a.type === 'spaar');
+      if (!sav || !pay || sav.id === pay.id) continue;
+      pay.balance = roundMoney((Number(pay.balance) || 0) - pot.euro);
+      sav.balance = roundMoney((Number(sav.balance) || 0) + pot.euro);
+      results.push({ kind: 'savings', id: sav.id, amount: pot.euro });
+      continue;
+    }
+    const goal = (state.goals || []).find((g) => g.id === pot.id);
+    if (!goal || goal.completed) continue;
+    depositToGoal(state, goal, pot.euro, { recordTx: false });
+    if (pay) pay.balance = roundMoney((Number(pay.balance) || 0) - pot.euro);
+    results.push({ kind: 'goal', id: goal.id, amount: pot.euro });
+  }
+  if (!results.length) return null;
+  state.settings = state.settings || defaultSettings();
+  state.settings.splitPreset = normalizeSplitPreset({
+    amount: preview.amount,
+    pots: preview.pots.map((p) => ({ id: p.id, kind: p.kind, mode: p.mode, value: p.value }))
+  });
+  return { ...preview, results, payAccountId: pay ? pay.id : null };
 }
 
 function splitBtw(amount, rate, include) {
