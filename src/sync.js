@@ -335,7 +335,8 @@ export async function pullState(localState) {
       active: r.active !== false, note: r.note || '',
       accountId: ((localState && localState.recurring) || []).find((x) => x.id === r.id)?.accountId || null
     }));
-    const categories = rebuildCategories(transactions, recurring, budgets);
+    const hiddenCategories = localState && localState.settings ? localState.settings.hiddenCategories || [] : [];
+    const categories = rebuildCategories(transactions, recurring, budgets, hiddenCategories);
     const localNotes = (localState && localState.notes) || [];
     const state = normalize({
       demo: false,
@@ -349,7 +350,8 @@ export async function pullState(localState) {
         monthStartDay: localState && localState.settings ? localState.settings.monthStartDay || 1 : 1,
         theme: settings.data ? settings.data.theme : 'system',
         currency: settings.data ? settings.data.currency : 'EUR',
-        splitPreset: localState && localState.settings ? localState.settings.splitPreset || null : null
+        splitPreset: localState && localState.settings ? localState.settings.splitPreset || null : null,
+        hiddenCategories: localState && localState.settings ? localState.settings.hiddenCategories || [] : []
       },
       categories,
       budgets,

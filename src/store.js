@@ -139,8 +139,41 @@ export function defaultAccounts() {
 export function defaultSettings() {
   return {
     taxReservePct: 35, defaultVatRate: 21, amountsIncludeBtw: true, theme: 'system', currency: 'EUR',
-    syncAccountBalances: true, monthStartDay: 1, splitPreset: null
+    syncAccountBalances: true, monthStartDay: 1, splitPreset: null, hiddenCategories: []
   };
+}
+
+function hiddenCategoryKey(name, kind) {
+  return String(name || '').trim().toLowerCase() + '|' + (kind === 'inkomst' ? 'inkomst' : 'uitgave');
+}
+
+export function normalizeHiddenCategories(raw) {
+  const seen = new Set();
+  const out = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const name = String(item && item.name || '').trim();
+    const kind = item && item.kind === 'inkomst' ? 'inkomst' : (item && item.kind === 'uitgave' ? 'uitgave' : '');
+    if (!name || !kind) continue;
+    const key = hiddenCategoryKey(name, kind);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name, kind });
+  }
+  return out;
+}
+
+export function isHiddenCategory(hiddenCategories, name, kind) {
+  const key = hiddenCategoryKey(name, kind);
+  return normalizeHiddenCategories(hiddenCategories).some((item) => hiddenCategoryKey(item.name, item.kind) === key);
+}
+
+export function unhideCategory(state, name, kind) {
+  if (!state) return [];
+  if (!state.settings) state.settings = defaultSettings();
+  const key = hiddenCategoryKey(name, kind);
+  state.settings.hiddenCategories = normalizeHiddenCategories(state.settings.hiddenCategories)
+    .filter((item) => hiddenCategoryKey(item.name, item.kind) !== key);
+  return state.settings.hiddenCategories;
 }
 
 function roundMoney(n) {
@@ -226,17 +259,19 @@ function hasExpenseUsage(txs, recs) {
     || (recs || []).some((r) => expenseKind(r) === 'uitgave');
 }
 
-export function rebuildCategories(txs, recs, budgets) {
+export function rebuildCategories(txs, recs, budgets, hiddenCategories = []) {
+  const hidden = normalizeHiddenCategories(hiddenCategories);
+  const blocked = (name, kind) => isHiddenCategory(hidden, name, kind);
   const txList = Array.isArray(txs) ? txs : [];
   const recList = Array.isArray(recs) ? recs : [];
-  const budgetList = Array.isArray(budgets) ? budgets : [];
-  const cats = defaultCategories().filter((c) => c.kind === 'inkomst');
+  const budgetList = (Array.isArray(budgets) ? budgets : []).filter((b) => !blocked(b && b.category, 'uitgave'));
+  const cats = defaultCategories().filter((c) => c.kind === 'inkomst' && !blocked(c.name, c.kind));
   if (!budgetList.length && !hasExpenseUsage(txList, recList)) {
-    cats.push(...defaultCategories().filter((c) => c.kind === 'uitgave'));
+    cats.push(...defaultCategories().filter((c) => c.kind === 'uitgave' && !blocked(c.name, c.kind)));
   }
   const add = (name, kind, scope) => {
     const label = String(name || '').trim();
-    if (!label) return;
+    if (!label || blocked(label, kind)) return;
     if (!cats.some((c) => c.name === label && c.kind === kind)) {
       cats.push({ id: uid(), name: label, kind, budget: 0, monthlyLimit: 0, scope: scope || PERSONAL_SCOPE });
     }
@@ -244,13 +279,19 @@ export function rebuildCategories(txs, recs, budgets) {
   for (const t of txList) add(t.category, expenseKind(t), t.scope);
   for (const r of recList) add(r.category, expenseKind(r), r.scope);
   for (const b of budgetList) add(b.category, 'uitgave', b.scope);
-  return applyBudgets(cats, budgetList);
+  return applyBudgets(cats, budgetList).filter((c) => !blocked(c.name, c.kind));
 }
 
 export function removeCategory(state, id) {
   if (!state) return null;
   const cat = (state.categories || []).find((c) => c.id === id);
   if (!cat) return null;
+  if (!state.settings) state.settings = defaultSettings();
+  const hidden = normalizeHiddenCategories(state.settings.hiddenCategories);
+  if (!hidden.some((item) => hiddenCategoryKey(item.name, item.kind) === hiddenCategoryKey(cat.name, cat.kind))) {
+    hidden.push({ name: cat.name, kind: cat.kind === 'inkomst' ? 'inkomst' : 'uitgave' });
+  }
+  state.settings.hiddenCategories = hidden;
   state.categories = state.categories.filter((c) => c.id !== id);
   if (cat.kind === 'uitgave') {
     state.budgets = (state.budgets || []).filter((b) => !(
@@ -392,6 +433,8 @@ export function normalize(data) {
   const incoming = data && typeof data === 'object' ? data : {};
   const base = emptyState();
   const next = { ...base, ...incoming };
+  const hiddenCategories = normalizeHiddenCategories(incoming.settings && incoming.settings.hiddenCategories);
+  const blocked = (name, kind) => isHiddenCategory(hiddenCategories, name, kind);
   const hasStoredCategories = Array.isArray(incoming.categories);
   const hasStoredBudgets = Array.isArray(incoming.budgets);
   const idMap = new Map();
@@ -406,12 +449,13 @@ export function normalize(data) {
     next.categories = rebuildCategories(
       Array.isArray(incoming.transactions) ? incoming.transactions : [],
       Array.isArray(incoming.recurring) ? incoming.recurring : [],
-      hasStoredBudgets ? incoming.budgets : []
+      hasStoredBudgets ? incoming.budgets : [],
+      hiddenCategories
     );
   } else {
-    next.categories = defaultCategories();
+    next.categories = defaultCategories().filter((c) => !blocked(c.name, c.kind));
   }
-  next.categories = next.categories.map((c) => {
+  next.categories = next.categories.filter((c) => !blocked(c.name, c.kind)).map((c) => {
     const kind = c.kind === 'inkomst' ? 'inkomst' : (c.kind || 'uitgave');
     const raw = c.monthlyLimit !== undefined ? c.monthlyLimit
       : (c.monthly_limit !== undefined ? c.monthly_limit : c.budget);
@@ -475,8 +519,8 @@ export function normalize(data) {
       monthly_limit: limit,
       monthlyLimit: limit
     };
-  }).filter((b) => b.category);
-  if (next.budgets.length) next.categories = applyBudgets(next.categories, next.budgets);
+  }).filter((b) => b.category && !blocked(b.category, 'uitgave'));
+  if (next.budgets.length) next.categories = applyBudgets(next.categories, next.budgets).filter((c) => !blocked(c.name, c.kind));
   else next.budgets = budgetsFromCategories(next.categories).map((b) => {
     const prev = (Array.isArray(incoming.budgets) ? incoming.budgets : []).find((x) => x.category === b.category && (x.scope || 'prive') === b.scope);
     return prev && isUuid(prev.id) ? { ...b, id: prev.id } : b;
@@ -500,6 +544,7 @@ export function normalize(data) {
   next.settings.currency = next.settings.currency || 'EUR';
   next.settings.amountsIncludeBtw = next.settings.amountsIncludeBtw !== false;
   next.settings.splitPreset = normalizeSplitPreset(next.settings.splitPreset);
+  next.settings.hiddenCategories = hiddenCategories;
   next.month = next.month || monthKey();
   next.scope = ['alles', 'prive', 'zakelijk'].includes(next.scope) ? next.scope : 'alles';
   next.demo = !!next.demo;
